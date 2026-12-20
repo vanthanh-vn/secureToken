@@ -49,7 +49,9 @@ Giữ kín thư mục `.securetoken`. Thư mục này chứa cấu hình, khóa 
 
 ### 2. Chạy node và triển khai hợp đồng
 
-Để bật nút Google trong phần tạo tài khoản và đăng nhập, tạo OAuth Client ID loại **Web application** trong [Google Auth Platform](https://console.cloud.google.com/auth/clients). Thêm `http://localhost` và `http://localhost:5173` vào **Authorized JavaScript origins**. Điền Client ID vào `GOOGLE_CLIENT_ID=` trong `.securetoken/config.env` rồi khởi động lại frontend. Nếu Vite chạy ở cổng khác, thêm đúng origin đó trong Google Cloud. [Hướng dẫn thiết lập của Google](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+Để bật nút Google trong phần tạo tài khoản và đăng nhập, tạo OAuth Client ID loại **Web application** trong [Google Auth Platform](https://console.cloud.google.com/auth/clients). Thêm `http://localhost` và `http://localhost:5173` vào **Authorized JavaScript origins**. Điền Client ID vào `GOOGLE_CLIENT_ID=` trong `.securetoken/config.env` rồi khởi động lại frontend. Mặc định Vite dùng cổng 5173 và báo lỗi nếu cổng đó đang bận. [Hướng dẫn thiết lập của Google](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+
+Nếu dùng hai OAuth client, điền ID của Web client đã đăng ký cho localhost vào `GOOGLE_LOCAL_CLIENT_ID` trong cùng tệp rồi khởi động lại Vite. Bản public tiếp tục dùng `GOOGLE_CLIENT_ID`. Khi Google báo `origin_mismatch`, mở chi tiết lỗi trong popup và đối chiếu `origin` với danh sách **Authorized JavaScript origins** trên đúng client đang được API `POST /api/google-config` trả về.
 
 Ở lần đầu, chọn **Tạo tài khoản mới**, chọn Gmail qua nút Google rồi nhập OTP được gửi về Gmail đó. Ứng dụng lấy tên hiển thị từ hồ sơ Google và cấp ví. Những lần sau, chọn Google ở tab **Đăng nhập** để vào lại cùng ví. Các tài khoản đã đăng ký bằng mật khẩu tiếp tục dùng cách đăng nhập ban đầu.
 

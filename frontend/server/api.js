@@ -74,12 +74,20 @@ export function middleware(handle, provider, publicOrigin) {
   };
 }
 
+// Select the OAuth audience once at startup, from server configuration.
+// Both the button and ID token verification use the same selected client.
+export function googleClientIdForServer(env, publicOrigin) {
+  const shared = env.GOOGLE_CLIENT_ID?.trim() || "";
+  return publicOrigin ? shared : env.GOOGLE_LOCAL_CLIENT_ID?.trim() || shared;
+}
+
 export function installApi(server, publicOrigin) {
   const dir = resolve("../.securetoken");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = name => resolve(dir, name);
   const config = file("config.env");
   const env = { ...(existsSync(config) ? parseEnv(readFileSync(config, "utf8")) : {}), ...process.env };
+  env.GOOGLE_CLIENT_ID = googleClientIdForServer(env, publicOrigin);
   const artifact = JSON.parse(readFileSync("src/contracts/SecureToken.json", "utf8"));
   const provider = new ethers.JsonRpcProvider(env.RPC_URL || "http://127.0.0.1:8545", undefined, { cacheTimeout: -1 });
   const keyFile = file("authority.key");

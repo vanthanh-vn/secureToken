@@ -7,12 +7,20 @@ import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { createService } from "./service.js";
 import { createChain } from "./chain.js";
-import { middleware, gmailDelivery } from "./api.js";
+import { middleware, gmailDelivery, googleClientIdForServer } from "./api.js";
 
 const require = createRequire(import.meta.url);
 const ADMIN = "adminfixture@gmail.com";
 process.env.HARDHAT_CONFIG = resolve("../blockchain/hardhat.config.js");
 const hre = require("../../blockchain/node_modules/hardhat");
+
+test("localhost can use its own Google client while public requests use the public audience", () => {
+  const config = { GOOGLE_CLIENT_ID: "shared", GOOGLE_LOCAL_CLIENT_ID: " local " };
+  assert.equal(googleClientIdForServer(config), "local");
+  assert.equal(googleClientIdForServer(config, "https://demo.example"), "shared");
+  assert.equal(googleClientIdForServer({ GOOGLE_CLIENT_ID: "shared" }), "shared");
+  assert.equal(googleClientIdForServer({ GOOGLE_LOCAL_CLIENT_ID: "local" }, "https://demo.example"), "");
+});
 
 test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => {
   const provider = new ethers.BrowserProvider(hre.network.provider, undefined, { cacheTimeout: -1 });
