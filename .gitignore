@@ -1,0 +1,17 @@
+node_modules/
+blockchain/artifacts/
+blockchain/cache/
+blockchain/typechain-types/
+blockchain/.env
+.securetoken/
+frontend/dist/
+.DS_Store
+~$*.docx
+*.docx
+.env
+.env.*
+!.env.example
+config.env
+*.sqlite*
+*.key
+*.pem
