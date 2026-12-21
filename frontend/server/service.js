@@ -56,13 +56,21 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       "Tên đăng nhập hoặc Gmail đã được sử dụng.");
   }
 
+  function walletSlots(addresses) {
+    const registered = users();
+    const indices = new Set(registered.map(u => u.idx));
+    return addresses.map((address, idx) => {
+      const record = idx < defaults.length ? defaults[idx] : registered.find(u => u.address?.toLowerCase() === address.toLowerCase());
+      const state = idx < defaults.length ? "system" : record ? "assigned" : indices.has(idx) ? "reserved" : "available";
+      return { idx, address, state, username: record?.username, displayName: record?.displayName };
+    });
+  }
+
   async function allocateWallet(user, addresses) {
     const insert = db.prepare(`INSERT INTO users (idx,username,displayName,email,salt,hash,address,googleSub)
       VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`);
-    const used = new Set(users().map(record => record.idx));
-    for (let idx = 4; idx < addresses.length; idx++) {
-      const address = addresses[idx];
-      if (used.has(idx) || await chain.privileged(address)) continue;
+    for (const { idx, address, state } of walletSlots(addresses)) {
+      if (state !== "available" || await chain.privileged(address)) continue;
       checkIdentityAvailable(user);
       const result = insert.run(idx, user.username, user.displayName, user.email,
         user.salt ?? null, user.hash ?? null, address, user.googleSub ?? null);
@@ -75,9 +83,10 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
   async function beginRegistration(user) {
     checkIdentityAvailable(user);
     const addresses = await chain.accounts();
-    const used = new Set(users().map(record => record.idx));
-    check(addresses.some((_, idx) => idx >= 4 && !used.has(idx)), "Đã hết ví thử nghiệm.");
-    return issue({ kind: "register", user });
+    for (const { address, state } of walletSlots(addresses)) {
+      if (state === "available" && !await chain.privileged(address)) return issue({ kind: "register", user });
+    }
+    throw new ApiError("Đã hết ví thử nghiệm khả dụng. Vui lòng liên hệ quản trị viên.");
   }
 
   async function issue(request, previousId) {
@@ -319,6 +328,20 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
         user: { idx, username: record.username, displayName, email, address, authSalt: record.salt } });
     }
     const { user, admin, profile, until } = session(token);
+    if (action === "admin-wallets" || action === "admin-wallet-detail") {
+      check(admin && await chain.hasAdminRole(user.address), "Cần phiên quản trị và quyền đang có hiệu lực.", 403);
+      if (action === "admin-wallets") {
+        const slots = walletSlots(await chain.accounts());
+        await Promise.all(slots.map(async slot => {
+          if (slot.state === "available" && await chain.privileged(slot.address)) slot.state = "reserved";
+        }));
+        return { slots };
+      }
+      check(ethers.isAddress(body.address) && body.address !== ethers.ZeroAddress, "Địa chỉ ví không hợp lệ.");
+      const detail = await chain.walletDetail(ethers.getAddress(body.address));
+      if (detail.freeze) detail.freeze.note = db.prepare("SELECT note FROM freeze_notes WHERE txHash=?").get(detail.freeze.hash)?.note || "";
+      return detail;
+    }
     if (action === "transfer-history") {
       const before = body.before ?? Number.MAX_SAFE_INTEGER;
       check(Number.isSafeInteger(before) && before > 0, "Vị trí trang lịch sử không hợp lệ.");

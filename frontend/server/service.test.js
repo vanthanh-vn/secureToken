@@ -84,6 +84,16 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   assert.equal(resumed.token, undefined);
   await assert.rejects(call("resume", {}), /Phiên/);
   const freeze = await call("write", { method: "freezeAccount", args: [addresses[3], "1"], note: "Kiểm tra báo cáo" }, admin.token);
+  const inventory = await call("admin-wallets", {}, admin.token);
+  assert.equal(inventory.slots.filter(s => s.state === "available").length, addresses.length - 5);
+  assert.equal(inventory.slots[4].username, form.username);
+  await assert.rejects(call("admin-wallets", {}, user.token), /quản trị/);
+  const detail = await call("admin-wallet-detail", { address: addresses[3] }, admin.token);
+  assert.equal(detail.frozen, true);
+  assert.equal(detail.freeze.hash, freeze.hash);
+  assert.equal(detail.freeze.note, "Kiểm tra báo cáo");
+  assert.equal(detail.freeze.admin, admin.address);
+  await assert.rejects(call("admin-wallet-detail", { address: addresses[3] }, user.token), /quản trị/);
   assert.equal((await call("freeze-notes", {}, admin.token))[freeze.hash], "Kiểm tra báo cáo");
   assert.deepEqual(await call("freeze-notes", {}, user.token), {});
   assert.equal(user.address, addresses[4]);

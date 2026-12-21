@@ -24,17 +24,38 @@ export function createChain(provider, artifact, authority) {
     return { hash: tx.hash };
   }
 
+  async function walletRoles(address) {
+    const names = ["DEFAULT_ADMIN_ROLE", "MINTER_ROLE", "PAUSER_ROLE", "FREEZER_ROLE"];
+    const [owner, pending, ...flags] = await Promise.all([
+      token.owner(), token.pendingOwner(), ...names.map((name, i) => token.hasRole(i ? ethers.id(name) : ethers.ZeroHash, address)),
+    ]);
+    const roles = names.filter((_, i) => flags[i]);
+    if (owner === address) roles.unshift("Owner");
+    if (pending === address) roles.push("Pending Owner");
+    return roles;
+  }
   return {
     async accounts() {
       await ensureNetwork();
       return (await provider.listAccounts()).map(signer => signer.address);
     },
     async privileged(address) {
-      const roles = [ethers.ZeroHash, ...["MINTER_ROLE", "PAUSER_ROLE", "FREEZER_ROLE"].map(ethers.id)];
-      const [owner, pending, ...flags] = await Promise.all([
-        token.owner(), token.pendingOwner(), ...roles.map(r => token.hasRole(r, address)),
-      ]);
-      return owner === address || pending === address || flags.some(Boolean);
+      return (await walletRoles(address)).length > 0;
+    },
+    async hasAdminRole(address) {
+      return (await walletRoles(address)).some(role => role !== "Pending Owner");
+    },
+    async walletDetail(address) {
+      await ensureNetwork();
+      const [balance, roles, frozen] = await Promise.all([token.balanceOf(address), walletRoles(address), token.isFrozen(address)]);
+      let freeze = null;
+      if (frozen) {
+        const logs = await token.queryFilter(token.filters.AccountFrozen(address));
+        const last = logs.at(-1);
+        if (last) freeze = { admin: last.args.admin, reason: last.args.reason, code: Number(last.args.reasonCode),
+          timestamp: Number(last.args.timestamp), hash: last.transactionHash };
+      }
+      return { address, balance: balance.toString(), roles, frozen, freeze };
     },
     async validate(user, order) {
       const { from, to, amount } = order;

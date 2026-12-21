@@ -28,7 +28,7 @@ import {
   formatTimestamp,
 } from "../utils/format";
 
-export function AdminDashboard() {
+export function AdminDashboard({ onWallets }) {
   const {
     account,
     isAdmin,
@@ -196,6 +196,9 @@ export function AdminDashboard() {
   return (
     <div className="space-y-6">
       {/* KPI Stat Cards */}
+      <div className="flex justify-end"><button className="rounded-xl border border-sky-700 px-4 py-2 text-sm text-sky-300" onClick={onWallets}>
+        Tra cứu ví và sức chứa
+      </button></div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Tổng nguồn cung (Total Supply)"

@@ -7,6 +7,7 @@ import { TxExplorerModal } from "./components/TxExplorerModal";
 import { TransferRequests } from "./components/TransferRequests";
 import { Toast } from "./components/Toast";
 import { AdminDashboard } from "./pages/AdminDashboard";
+import { AdminWallets } from "./pages/AdminWallets";
 import { FreezeManagement } from "./pages/FreezeManagement";
 import { UserWallet } from "./pages/UserWallet";
 import { TransactionHistory } from "./pages/TransactionHistory";
@@ -109,7 +110,8 @@ function MainApp() {
                 </button>
               </div>
             )}
-            {activeTab === "admin" && isAdmin && <AdminDashboard />}
+            {activeTab === "admin" && isAdmin && <AdminDashboard onWallets={() => setActiveTab("admin-wallets")} />}
+            {activeTab === "admin-wallets" && isAdmin && <AdminWallets />}
             {activeTab === "freeze" && userRoles.isFreezer && <FreezeManagement />}
             {(activeTab === "history" || activeTab === "wallet-history") &&
               <TransactionHistory key={activeTab} personal={activeTab === "wallet-history"} />}

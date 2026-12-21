@@ -28,6 +28,7 @@ export function Navbar({ activeTab, setActiveTab }) {
 
   const allNavItems = [
     { id: "admin", label: "Dashboard Admin", icon: LayoutDashboard, visible: isAdmin },
+    { id: "admin-wallets", label: "Quản trị ví", icon: Wallet, visible: isAdmin },
     { id: "freeze", label: "Quản lý Đóng băng", icon: Snowflake, visible: userRoles.isFreezer },
     { id: "wallet", label: "User Wallet", icon: Wallet, visible: true },
     { id: "history", label: "Lịch sử giao dịch", icon: History, visible: true },
@@ -72,7 +73,7 @@ export function Navbar({ activeTab, setActiveTab }) {
 
           {/* Navigation Tabs */}
           {navItems.length > 0 && (
-            <nav className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
+            <nav className="flex flex-wrap items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
