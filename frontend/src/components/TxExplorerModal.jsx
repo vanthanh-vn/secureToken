@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { transferStatus } from "../utils/history";
 import {
   X,
   ExternalLink,
@@ -16,11 +17,20 @@ export function TxExplorerModal() {
   const { explorerTx, closeTxExplorer, chainId, tokenInfo, getAddressLabel } =
     useWeb3();
   const [copied, setCopied] = useState(false);
+  const modal = useRef(null);
+  const opened = Boolean(explorerTx);
+  useEffect(() => {
+    if (opened) {
+      const dialog = modal.current;
+      dialog.showModal();
+      return () => dialog.close();
+    }
+  }, [opened]);
 
   if (!explorerTx) return null;
 
   const isSepolia = chainId === 11155111;
-  const etherscanUrl = isSepolia
+  const etherscanUrl = isSepolia && explorerTx.txHash
     ? `https://sepolia.etherscan.io/tx/${explorerTx.txHash}`
     : null;
 
@@ -36,9 +46,9 @@ export function TxExplorerModal() {
   const toLabel = getAddressLabel(toAddr);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
-      onClick={closeTxExplorer}
+    <dialog ref={modal} aria-label="Chi tiết giao dịch" onCancel={closeTxExplorer}
+      className="m-auto w-[calc(100%_-_2rem)] max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 text-slate-100 backdrop:bg-slate-950/80"
+      onClick={e => { if (e.target === modal.current) closeTxExplorer(); }}
     >
       <div
         className="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl overflow-hidden"
@@ -50,11 +60,11 @@ export function TxExplorerModal() {
             <Blocks className="w-5 h-5 text-sky-400" />
             <div>
               <h3 className="text-sm font-bold text-white">
-                Blockchain Explorer — Chi tiết giao dịch
+                Chi tiết {explorerTx.requestId ? "lần chuyển SEC" : "giao dịch"}
               </h3>
               <p className="text-[11px] text-slate-400">
                 {chainId === 31337
-                  ? "Hardhat Localhost (Chain ID: 31337)"
+                  ? "SecureToken Local (Chain ID: 31337)"
                   : chainId === 1337
                   ? "Ganache Local (Chain ID: 1337)"
                   : isSepolia
@@ -65,6 +75,7 @@ export function TxExplorerModal() {
           </div>
           <button
             onClick={closeTxExplorer}
+            aria-label="Đóng chi tiết"
             className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
           >
             <X className="w-4 h-4" />
@@ -74,7 +85,14 @@ export function TxExplorerModal() {
         {/* Body */}
         <div className="p-6 space-y-4 text-xs">
           {/* Tx Hash */}
-          <div>
+          {explorerTx.requestId && <div className="space-y-1">
+            <span className="text-slate-400">Mã yêu cầu</span>
+            <p className="break-all font-mono">{explorerTx.requestId}</p>
+            <p className="text-slate-300">Tạo lúc {new Date(explorerTx.createdAt).toLocaleString("vi-VN")}</p>
+            {explorerTx.actor && explorerTx.actor.toLowerCase() !== explorerTx.from.toLowerCase() &&
+              <p className="break-all">Ví chuyển theo hạn mức · {explorerTx.actor}</p>}
+          </div>}
+          {explorerTx.txHash && <div>
             <span className="text-slate-400 block mb-1">Transaction Hash</span>
             <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
               <code className="font-mono text-sky-300 break-all flex-1">
@@ -92,7 +110,7 @@ export function TxExplorerModal() {
                 )}
               </button>
             </div>
-          </div>
+          </div>}
 
           {/* Status & Block */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -104,12 +122,15 @@ export function TxExplorerModal() {
                 </span>
               ) : explorerTx.receipt?.status === "Failed" ? (
                 <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
-                  <XCircle className="w-3.5 h-3.5" /> Failed
+                  <XCircle className="w-3.5 h-3.5" /> Thất bại
+                </span>
+              ) : explorerTx.receipt?.status === "Success" ? (
+                <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Đã xác nhận
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Confirmed
-                </span>
+                <span className="text-slate-300">{explorerTx.status === "confirmed" ? "Đã xác nhận" :
+                  transferStatus[explorerTx.status] || "Chưa xác minh được giao dịch"}</span>
               )}
             </div>
 
@@ -164,7 +185,7 @@ export function TxExplorerModal() {
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                 <span className="text-slate-400">Số lượng Token:</span>
                 <span className="font-mono text-sm font-bold text-white">
-                  {formatToken(explorerTx.value, tokenInfo.decimals)}{" "}
+                  {formatToken(explorerTx.value, tokenInfo.decimals, Number(tokenInfo.decimals))}{" "}
                   <span className="text-sky-400">{tokenInfo.symbol}</span>
                 </span>
               </div>
@@ -177,12 +198,12 @@ export function TxExplorerModal() {
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-              <span className="text-slate-400">Thời gian:</span>
+            {explorerTx.timestamp > 0 && <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              <span className="text-slate-400">Thời gian ghi block</span>
               <span className="text-slate-300">
                 {formatTimestamp(explorerTx.timestamp)}
               </span>
-            </div>
+            </div>}
           </div>
         </div>
 
@@ -200,7 +221,7 @@ export function TxExplorerModal() {
             </a>
           ) : (
             <span className="text-[11px] text-slate-500">
-              Mạng Local — dữ liệu đọc trực tiếp từ RPC Node
+              {explorerTx.txHash ? "Biên nhận giao dịch trên blockchain" : "Chưa có mã giao dịch blockchain"}
             </span>
           )}
           <button
@@ -211,6 +232,6 @@ export function TxExplorerModal() {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

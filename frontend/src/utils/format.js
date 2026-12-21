@@ -17,14 +17,13 @@ export function formatToken(value, decimals = 18, maxFractionDigits = 4) {
   if (value === null || value === undefined) return "0";
   try {
     const formatted = ethers.formatUnits(value, decimals);
-    const num = Number(formatted);
-    if (Number.isNaN(num)) return formatted;
-    return num.toLocaleString("en-US", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: maxFractionDigits,
-    });
+    const rounded = new Intl.NumberFormat("en-US", { maximumFractionDigits: maxFractionDigits }).format(formatted);
+    if (rounded === "0" && BigInt(value) > 0n) {
+      return maxFractionDigits ? "< 0." + "0".repeat(maxFractionDigits - 1) + "1" : "< 1";
+    }
+    return rounded;
   } catch {
-    return "0";
+    return "—";
   }
 }
 

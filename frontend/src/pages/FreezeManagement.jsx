@@ -197,6 +197,7 @@ export function FreezeManagement() {
             <input
               type="text"
               value={offchainNote}
+              maxLength={2000}
               onChange={(e) => setOffchainNote(e.target.value)}
               placeholder="VD: Yêu cầu xác minh KYC từ bộ phận vận hành..."
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700/80 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"

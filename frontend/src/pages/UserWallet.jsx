@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ethers } from "ethers";
 import {
   Wallet,
@@ -13,12 +13,14 @@ import {
   Coins,
 } from "lucide-react";
 import { useOtp } from "../components/OtpDialog";
+import { TransferRequests } from "../components/TransferRequests";
+import { transferStatus } from "../utils/history";
 import { useWeb3 } from "../context/Web3Context";
 import { formatToken, shortenAddress } from "../utils/format";
 import { StatusBadge } from "../components/StatusBadge";
 import { AddressBookInput } from "../components/AddressBookInput";
 
-export function UserWallet() {
+export function UserWallet({ onHistory }) {
   const {
     account,
     isAdmin,
@@ -56,16 +58,43 @@ export function UserWallet() {
   // Burn state
   const [burnAmount, setBurnAmount] = useState("");
 
-  const { start, dialog, busy } = useOtp(async ({ hash }) => {
-    if (actionTab === "transfer") {
+  const [requestRevision, setRequestRevision] = useState(0);
+  const drafts = useRef(new Map());
+  const draftKey = (from, to, value) => ["securetoken.transfer", account, from.toLowerCase(), to.toLowerCase(),
+    ethers.parseEther(value).toString()].join(":");
+  function startTransfer(order) {
+    let key;
+    try { key = draftKey(order.from || account, order.to, order.amount); }
+    catch { showToast("error", "Số lượng SEC không hợp lệ", "Nhập số thập phân có tối đa 18 chữ số sau dấu chấm."); return; }
+    let requestId = drafts.current.get(key);
+    try { requestId ||= sessionStorage.getItem(key); } catch {}
+    requestId ||= crypto.randomUUID();
+    drafts.current.set(key, requestId);
+    try { sessionStorage.setItem(key, requestId); } catch {}
+    start("transfer", { ...order, requestId });
+  }
+  function forgetDraft({ from, to, amount, requestId }) {
+    const key = draftKey(from, to, amount);
+    if (drafts.current.get(key) === requestId) drafts.current.delete(key);
+    try { if (sessionStorage.getItem(key) === requestId) sessionStorage.removeItem(key); } catch {}
+  }
+  const { start, dialog, busy } = useOtp(async result => {
+    const { hash, status, requestId } = result;
+    if (["confirmed", "failed", "cancelled", "expired"].includes(status)) {
+      forgetDraft(result);
+    }
+    if (status === "confirmed" && actionTab === "transfer") {
       setRecipient("");
       setAmount("");
-    } else {
+    } else if (status === "confirmed") {
       setTfAmount("");
     }
-    showToast("success", "Đã chuyển SEC", "Tx: " + hash.slice(0, 18) + "…");
-    await refreshData();
-  });
+    setRequestRevision(n => n + 1);
+    const complete = status === "confirmed";
+    showToast(complete ? "success" : status === "failed" ? "error" : "info", transferStatus[status],
+      hash ? "Tx: " + hash.slice(0, 18) + "…" : "Mã yêu cầu: " + requestId);
+    if (complete) await refreshData();
+  }, forgetDraft);
 
   const myLabel = getAddressLabel(account);
 
@@ -90,7 +119,7 @@ export function UserWallet() {
       showToast("error", "Số lượng không hợp lệ", "Số lượng token cần lớn hơn 0.");
       return;
     }
-    start("transfer", { to: recipient.trim(), amount });
+    startTransfer({ to: recipient.trim(), amount });
   };
 
   const handleApprove = async (e) => {
@@ -128,7 +157,7 @@ export function UserWallet() {
       showToast("error", "Số lượng không hợp lệ", "Số lượng token phải lớn hơn 0.");
       return;
     }
-    start("transfer", { from: tfFrom.trim(), to: tfTo.trim(), amount: tfAmount });
+    startTransfer({ from: tfFrom.trim(), to: tfTo.trim(), amount: tfAmount });
   };
 
   const handleBurn = async (e) => {
@@ -537,6 +566,8 @@ export function UserWallet() {
           )}
         </div>
       </div>
+      <TransferRequests onHistory={onHistory} revision={requestRevision + ":" + Boolean(dialog)} busy={busy} onConfirmed={refreshData}
+        resume={requestId => start("transfer-resume", { requestId })} />
     </div>
   );
 }

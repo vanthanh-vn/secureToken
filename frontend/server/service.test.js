@@ -2,8 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { ethers } from "ethers";
+import { formatToken } from "../src/utils/format.js";
+import { mergeHistory, matchesTransfer, inDateRange } from "../src/utils/history.js";
+import { createTransfers } from "./transfers.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createService } from "./service.js";
 import { createChain } from "./chain.js";
@@ -72,6 +78,14 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   const fresh = await call("resend", { id: signup.id });
   await assert.rejects(verify(signup), /hết hạn/);
   const user = await verify(fresh);
+  const resumed = await call("resume", {}, user.token);
+  assert.equal(resumed.address, user.address);
+  assert.equal(resumed.admin, false);
+  assert.equal(resumed.token, undefined);
+  await assert.rejects(call("resume", {}), /Phiên/);
+  const freeze = await call("write", { method: "freezeAccount", args: [addresses[3], "1"], note: "Kiểm tra báo cáo" }, admin.token);
+  assert.equal((await call("freeze-notes", {}, admin.token))[freeze.hash], "Kiểm tra báo cáo");
+  assert.deepEqual(await call("freeze-notes", {}, user.token), {});
   assert.equal(user.address, addresses[4]);
   assert.equal(user.admin, false);
   assert.ok(!JSON.stringify(user).includes(form.password));
@@ -84,20 +98,52 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   assert.equal(await token.balanceOf(user.address), 0n);
   await assert.rejects(verify(intent, user.token), /phiên/);
   const confirm = () => call("verify", { id: intent.id, code: mail.at(-1).code, to: addresses[1], amount: "9" }, admin.token);
-  const attempts = await Promise.allSettled([confirm(), confirm()]);
-  assert.equal(attempts.filter(a => a.status === "fulfilled").length, 1);
+  assert.equal((await call("transfer-resume", { requestId: intent.requestId }, admin.token)).id, intent.id);
+  const attempts = await Promise.all([confirm(), confirm()]);
+  assert.ok(attempts.every(a => a.requestId === intent.requestId));
+  const again = await confirm();
+  assert.equal(again.status, "confirmed");
+  assert.equal(again.hash, attempts[0].hash);
+  assert.equal((await call("transfer-requests", { requestId: intent.requestId }, user.token)).requests.length, 0);
+  assert.equal((await call("transfer-history", { actor: admin.address }, user.token)).requests.length, 0);
+  assert.equal((await call("transfer-history", {}, admin.token)).requests[0].requestId, intent.requestId);
+  await assert.rejects(call("transfer-history", {}, undefined), /Phiên/);
   assert.equal(await token.balanceOf(user.address), ethers.parseEther("1.25"));
 
   await call("write", { method: "approve", args: [user.address, "100"] }, admin.token);
   const delegated = await call("transfer", { from: admin.address, to: addresses[2], amount: "0.0000000000000001" }, user.token);
   assert.equal(mail.at(-1).to, "newuser@gmail.com");
-  await verify(delegated, user.token);
+  const broadcast = chain.broadcastTransfer;
+  const inspect = chain.inspectTransfer;
+  let submittedHash, broadcasts = 0;
+  chain.broadcastTransfer = async tx => {
+    broadcasts++;
+    submittedHash = await broadcast(tx);
+    throw new Error("RPC disconnected after mining, before acknowledging the hash");
+  };
+  chain.inspectTransfer = async () => { throw new Error("RPC offline"); };
+  const unknown = await verify(delegated, user.token);
+  assert.equal(unknown.status, "submitted");
+  assert.equal(unknown.hash, null);
+  // A new API instance must reconcile from SQLite after login, even without the RPC acknowledgment.
+  chain.inspectTransfer = inspect;
+  const restarted = createService({ db, chain, env, now: () => time,
+    deliver: (to, title, details, code) => mail.push({ code }) });
+  const loginAgain = await restarted("login", { username: form.username, password: form.password }, null, "test");
+  const newSession = await restarted("verify", { id: loginAgain.id, code: mail.at(-1).code }, null, "test");
+  const lookup = await restarted("transfer-requests", { requestId: delegated.requestId }, newSession.token, "test");
+  assert.equal(lookup.requests[0].status, "confirmed");
+  assert.equal(lookup.requests[0].hash, submittedHash);
+  assert.equal((await verify(delegated, user.token)).hash, submittedHash);
+  assert.equal(broadcasts, 1);
+  chain.broadcastTransfer = broadcast;
   assert.equal(await token.balanceOf(addresses[2]), 100n);
   assert.equal(await token.allowance(admin.address, user.address), 0n);
 
   advance();
   const aborted = await call("transfer", order, admin.token);
   await call("cancel", { id: aborted.id }, admin.token);
+  assert.equal((await call("transfer-requests", { requestId: aborted.requestId }, admin.token)).requests[0].status, "cancelled");
   await assert.rejects(verify(aborted, admin.token), /hết hạn/);
   assert.equal(await token.balanceOf(user.address), ethers.parseEther("1.25"));
   const byGmail = await call("login", { ...credentials, username: ADMIN });
@@ -123,8 +169,135 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   assert.equal(await token.balanceOf(user.address), ethers.parseEther("1.25") + 100n);
   await call("logout", {}, elevated.token);
   await assert.rejects(call("write", mint, elevated.token), /Phiên/);
+  advance();
+  const oldLogin = await login();
+  const reset = await call("reset", { email: form.email, password: "new-test-password" });
+  assert.equal(mail.at(-1).to, "newuser@gmail.com");
+  assert.deepEqual(await verify(reset), { passwordChanged: true });
+  await assert.rejects(verify(oldLogin), /hết hạn/);
+  await assert.rejects(call("resume", {}, user.token), /Phiên/);
+  await assert.rejects(login(), /Sai/);
+  advance();
+  const updated = await call("login", { username: form.email, password: "new-test-password" });
+  assert.equal(updated.kind, "login");
+  assert.equal((await verify(updated)).kind, "admin");
   time += 1800001;
   await assert.rejects(call("transfer", order, admin.token), /Phiên/);
+});
+
+test("token display preserves tiny and high-precision amounts", () => {
+  assert.equal(formatToken(0n), "0");
+  assert.equal(formatToken(1n), "< 0.0001");
+  assert.equal(formatToken(1n, 18, 18), "0.000000000000000001");
+  assert.equal(formatToken(ethers.parseEther("9999999.000000000000000001"), 18, 18), "9,999,999.000000000000000001");
+});
+
+test("history joins one matching transfer log and combines local dates, type, status and search", () => {
+  const from = "0xSource", to = "0xReceiver", actor = "0xOperator";
+  const createdAt = new Date(2026, 5, 2, 23, 59, 59, 999).getTime();
+  const request = { requestId: "request-one", from, to, actor, amount: "0.000000000000000001",
+    createdAt, hash: "0xABC", status: "confirmed" };
+  const event = { type: "Transfer", txHash: "0xabc", from, to, value: 1n, timestamp: (createdAt + 1) / 1000 };
+  const rows = mergeHistory([{ ...event, id: "log-other", value: 2n }, { ...event, id: "log-one" }],
+    [request, { ...request, requestId: "waiting", hash: null, status: "waiting" }]);
+  assert.equal(rows.length, 3);
+  const row = rows.find(t => t.requestId === request.requestId);
+  assert.equal(row.id, "log-one");
+  assert.equal(row.value, 1n);
+  const filters = { type: "DELEGATED", start: "2026-06-02", end: "2026-06-02", status: "confirmed", search: "Request-One" };
+  assert.equal(matchesTransfer(row, filters, actor, () => ""), true);
+  assert.equal(matchesTransfer(row, { ...filters, status: "expired" }, actor, () => ""), false);
+  assert.equal(matchesTransfer(row, { ...filters, type: "SENT" }, actor, () => ""), false);
+  assert.equal(matchesTransfer(row, { ...filters, type: "RECEIVED" }, to, () => ""), true);
+  assert.equal(inDateRange(createdAt + 1, filters.start, filters.end), false);
+  assert.equal(inDateRange(0, filters.start, ""), false);
+});
+
+test("private history pages include older requests and reconcile expired OTPs", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const store = createTransfers(db, {}, () => 100);
+  const order = { from: "wallet-A", to: "wallet-B", amount: "1" };
+  for (let i = 1; i <= 56; i++) store.create(String(i), order.from, order, "otp-" + i, 90);
+  store.create("private", order.to, order, "other-otp", 200);
+  const first = await store.history(order.from, Number.MAX_SAFE_INTEGER);
+  store.create("new", order.from, order, "new-otp", 200);
+  const older = await store.history(order.from, first.next);
+  assert.equal(first.requests.length, 50);
+  assert.equal(older.next, null);
+  assert.equal(older.requests.length, 6);
+  const ids = [...first.requests, ...older.requests].map(row => row.requestId);
+  assert.equal(new Set(ids).size, 56);
+  assert.ok(!ids.includes("private"));
+  assert.equal(older.requests.at(-1).status, "expired");
+});
+
+test("lost HTTP confirmation can be retried and looked up after reopening SQLite on the persistent demo chain", async t => {
+  const { startLocalNode } = require("../../blockchain/scripts/local-node.js");
+  const dir = mkdtempSync(resolve(tmpdir(), "sec-request-test-"));
+  let db, server;
+  const node = await startLocalNode(dir, 0, resolve(dir, "frontend.json"));
+  t.after(async () => {
+    if (server?.listening) await new Promise(done => server.close(done));
+    db?.close();
+    await node.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
+  });
+  const authority = new ethers.Wallet(readFileSync(resolve(dir, "authority.key"), "utf8"));
+  const artifact = JSON.parse(readFileSync(resolve(dir, "frontend.json"), "utf8"));
+  const chain = createChain(node.provider, artifact, authority);
+  const file = resolve(dir, "accounts.sqlite");
+  let code, handle, dropResponse = false, sentMail = 0;
+  const env = { ADMIN_EMAIL: ADMIN, ADMIN_PASSWORD: "temporary-test-password" };
+  function openApi() {
+    db = new DatabaseSync(file);
+    handle = createService({ db, chain, env, deliver: async (_to, _title, _details, otp) => { code = otp; sentMail++; } });
+  }
+  openApi();
+  server = createServer((req, res) => {
+    if (dropResponse && req.url === "/api/verify") {
+      dropResponse = false;
+      res.end = () => res.destroy();
+    }
+    return middleware(handle, node.provider)(req, res);
+  });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  const base = "http://127.0.0.1:" + server.address().port;
+  let session;
+  async function post(action, body) {
+    const response = await fetch(base + "/api/" + action, { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + session } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+  async function login() {
+    const challenge = await post("login", { username: "admin", password: env.ADMIN_PASSWORD });
+    session = (await post("verify", { id: challenge.id, code })).token;
+  }
+  await login();
+  const receiver = (await chain.accounts())[4];
+  const order = { requestId: randomUUID(), to: receiver, amount: "0.000000000000000001" };
+  const challenge = await post("transfer", order);
+  const confirmation = { id: challenge.id, code };
+  assert.equal((await post("transfer", order)).id, challenge.id);
+  assert.equal(sentMail, 2);
+  await assert.rejects(post("transfer", { ...order, amount: "2" }), /lệnh chuyển khác/);
+  dropResponse = true;
+  await assert.rejects(post("verify", confirmation), /fetch failed/);
+  const retry = await post("verify", confirmation);
+  assert.equal(retry.status, "confirmed");
+  assert.equal(retry.requestId, order.requestId);
+  assert.equal((await post("transfer", order)).hash, retry.hash);
+  db.close();
+  openApi();
+  await login();
+  const { requests } = await post("transfer-requests", {});
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].hash, retry.hash);
+  assert.equal(requests[0].status, "confirmed");
+  assert.equal(await node.token.balanceOf(receiver), 1n);
+  assert.equal((await node.token.queryFilter(node.token.filters.Transfer(null, receiver))).length, 1);
 });
 
 test("Google signup verifies Gmail by OTP and returns the same wallet on later login", async t => {

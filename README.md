@@ -25,12 +25,16 @@ Dự án xây dựng Smart Contract **ERC-20 Freezable + Pausable** bằng **Sol
 
 ---
 
-## Chạy thử với Gmail và Hardhat
+## Chạy bản báo cáo với Gmail và blockchain cục bộ
+
+Ứng dụng dùng Node.js 24. Mạng cục bộ có chain ID 31337 và lưu các block trong `.securetoken/chain`. Lệnh `npm run node` triển khai hợp đồng khi tạo mạng lần đầu và mở lại cùng hợp đồng ở những lần sau. Hardhat dùng cho biên dịch và kiểm thử.
+
+**Khi chuyển từ bản cũ:** lần đầu dùng node lưu đĩa sẽ tạo mạng mới với cùng danh sách địa chỉ ví thử nghiệm. Tài khoản Gmail trong SQLite vẫn gắn với các địa chỉ đó. Số dư, vai trò và giao dịch chỉ có trên node Hardhat chạy trong RAM trước đây thuộc mạng cũ. Nếu node cũ vẫn đang chạy và bạn cần lịch sử cho báo cáo, hãy lưu lại bằng chứng giao dịch trước khi dừng.
 
 ### Truy cập bản demo qua Internet và dùng Google OAuth
 
 1. Tạo tài khoản ngrok miễn phí rồi chép [authtoken](https://dashboard.ngrok.com/get-started/your-authtoken) vào dòng `NGROK_AUTHTOKEN=` trong `.securetoken/config.env`.
-2. Giữ Hardhat node đang chạy và dùng hợp đồng đã deploy trên node đó. Trong `frontend`, chạy `npm ci` khi mới cài dự án, sau đó chạy `npm run public`. Lệnh này build giao diện, chạy API trên loopback và mở HTTPS qua ngrok.
+2. Giữ `npm run node` đang chạy. Trong `frontend`, chạy `npm ci` khi mới cài dự án, sau đó chạy `npm run public`. Lệnh này build giao diện, chạy API trên loopback và mở HTTPS qua ngrok.
 3. Sao chép nguyên địa chỉ HTTPS in sau `Authorized JavaScript origins` vào mục cùng tên của OAuth client loại **Web application** trong Google Cloud. Để trống **Authorized redirect URIs** cho luồng popup này. Lưu Client ID vào `GOOGLE_CLIENT_ID=` trong tệp cấu hình riêng.
 4. Dừng lệnh public bằng Ctrl+C rồi chạy lại để nạp Client ID. Gửi link HTTPS cho người dùng. Máy chạy dự án cần tiếp tục bật, có Internet, giữ tiến trình public và node blockchain hoạt động. Chỉ dùng dữ liệu và token thử nghiệm với ví Hardhat.
 
@@ -67,9 +71,7 @@ npm run node
 Ở cửa sổ thứ hai, từ thư mục gốc chạy
 
 ```powershell
-cd blockchain
-npm run deploy:local
-cd ../frontend
+cd frontend
 npm ci
 npm test
 npm run dev
@@ -80,12 +82,30 @@ Mở [SecureToken](http://localhost:5173). Nếu đã cài thư viện và biên
 ### 3. Kiểm tra đăng ký, đăng nhập và chuyển token
 
 1. Chọn **Tạo tài khoản mới** rồi nhập Gmail, tên hiển thị, tên đăng nhập và mật khẩu riêng. Chỉ cấp ví từ số 4 trở đi sau khi OTP chính xác. Tài khoản cũ chỉ lưu trong trình duyệt cần đăng ký lại. Hệ thống không nhập lại mật khẩu hoặc gán ví dựa vào dữ liệu trình duyệt.
-2. Đăng nhập bằng Gmail hoặc tên đăng nhập, mật khẩu và OTP. Ví được cấp quyền quản trị hoặc đang chờ nhận quyền Owner cần thêm mã từ Gmail quản trị sau khi xác minh Gmail cá nhân. Nếu được cấp quyền trong phiên thường, hãy đăng nhập lại để xác nhận. Phiên kéo dài 30 phút, kết thúc ở trình duyệt khi tải lại trang.
+2. Đăng nhập bằng Gmail hoặc tên đăng nhập, mật khẩu và OTP. Ví được cấp quyền quản trị hoặc đang chờ nhận quyền Owner cần thêm mã từ Gmail quản trị sau khi xác minh Gmail cá nhân. Nếu được cấp quyền trong phiên thường, hãy đăng nhập lại để xác nhận. F5 sẽ khôi phục phiên trong cùng tab với thời hạn ban đầu là 30 phút. Khởi động lại API sẽ yêu cầu đăng nhập lại.
 3. Dùng tài khoản admin mở **User Wallet**. Chọn người nhận, nhập số SEC và bấm **Nhận OTP chuyển SEC**. Đối chiếu ví nguồn, ví nhận và số lượng trên email trước khi xác nhận. Thao tác chuyển theo hạn mức cũng yêu cầu OTP của tài khoản đang thao tác, đồng thời hợp đồng kiểm tra hạn mức.
 4. Mỗi mã có 6 chữ số, dùng một lần trong 5 phút và tối đa 5 lần thử. Mã mới thay mã cũ khi gửi lại. Thời gian chờ gửi lại là 60 giây theo loại yêu cầu. Mỗi hộp thư nhận tối đa 12 yêu cầu mỗi giờ. Nếu gửi thư thất bại, hệ thống không cấp phiên hoặc ký lệnh chuyển.
+
+### Tra cứu khi mất kết nối trong lúc chuyển SEC
+
+Từ **User Wallet → Xem và lọc lịch sử ví** hoặc tab **Lịch sử giao dịch**, bạn có thể kết hợp khoảng ngày, loại, trạng thái và tìm theo ví, tên, mã yêu cầu hoặc mã giao dịch. Bộ lọc ngày bao gồm cả hai ngày theo giờ địa phương. Với một yêu cầu chuyển, bảng dùng thời điểm tạo yêu cầu; với sự kiện chỉ có trên blockchain, bảng dùng thời điểm ghi block. Chọn một dòng để xem số lượng đầy đủ, địa chỉ, trạng thái và biên nhận khi có. Yêu cầu OTP thuộc về ví đã tạo, kể cả khi admin xem các sự kiện đã công khai trên toàn mạng.
+
+Mỗi lần yêu cầu OTP chuyển SEC được gắn với một mã yêu cầu trong SQLite. Mã này xuất hiện trong email OTP và hộp xác nhận. Sau khi nhập OTP, nếu cửa sổ báo mất kết nối, bấm **Tra kết quả yêu cầu này**. Nếu đã đóng tab, đăng nhập lại vào cùng ví, mở **User Wallet → Yêu cầu chuyển SEC của bạn**. Bạn có thể xem 10 yêu cầu gần nhất hoặc nhập mã từ email để tìm yêu cầu cũ hơn.
+
+Khi hiện **Chờ OTP**, bạn có thể nhập lại mã trong phiên đã yêu cầu nếu còn hạn. Khi hiện **Đang đối chiếu với blockchain**, hệ thống chỉ kiểm tra giao dịch đã gửi. Chỉ biên nhận thành công mới cho kết quả **Đã chuyển SEC**. Nhấn xác nhận lại cùng mã yêu cầu sẽ trả về tiến trình hoặc kết quả cũ. Quy tắc này áp dụng cho cả chuyển từ ví của mình và chuyển theo hạn mức. Giao dịch trước phiên bản này vẫn xem được trong lịch sử blockchain.
+
+### Sao lưu và phục hồi trước buổi báo cáo
+
+Nếu quên mật khẩu tài khoản tự đăng ký, chọn **Quên mật khẩu?**, nhập Gmail và mật khẩu mới, rồi xác nhận OTP. Các phiên của tài khoản đó sẽ hết hiệu lực sau khi đổi. Tài khoản Google tiếp tục dùng nút Google. Mật khẩu admin và các tài khoản mẫu được quản lý trong `.securetoken/config.env`.
+
+1. Dừng web và node bằng Ctrl+C và đợi cả hai cửa sổ trở về dấu nhắc. Sao chép **toàn bộ thư mục `.securetoken`** vào nơi lưu trữ riêng có bảo vệ. Bản sao chứa chain, thông tin hợp đồng, khóa ký, SQLite và cấu hình Gmail. Người giữ bản sao có thể đọc các thông tin này.
+2. Trên máy đích, dùng cùng phiên bản mã nguồn và Node.js 24. Nếu máy đích đang có dữ liệu, dừng các tiến trình và giữ bản sao riêng của thư mục hiện có trước khi phục hồi. Đặt nguyên thư mục đã sao lưu bên cạnh `frontend` và `blockchain`, cài thư viện bằng `npm ci` trong từng thư mục, rồi chạy node trước khi mở web.
+3. Mở lại ví và tra một mã giao dịch đã ghi trước khi sao lưu. Đối chiếu địa chỉ ví, số dư và số block. Để chạy bài kiểm thử tự động tắt/mở node và phục hồi bản sao trên dữ liệu tạm, dùng `npm run test:persistence` trong `blockchain`.
+
+Ghi chú đóng băng mới lưu trong SQLite theo mã giao dịch và chỉ hiển thị cho quản trị viên có quyền. Tên liên hệ tùy chỉnh lưu riêng theo ví trong trình duyệt. Danh bạ và ghi chú dùng chung của bản cũ vẫn nằm trong trình duyệt cũ và cần nhập lại nếu muốn sử dụng.
 
 ### Phạm vi bảo vệ
 
 - Hợp đồng mới yêu cầu chữ ký của máy chủ trên đúng mạng, địa chỉ hợp đồng, ví thao tác, ví nguồn, ví đích, số lượng, nonce và hạn dùng. OTP và Gmail không xuất hiện trên blockchain. Các lệnh ERC-20 `transfer` và `transferFrom` thông thường sẽ báo `OTP required`. Ví và ứng dụng bên ngoài cần tích hợp `transferWithOtp`.
-- Hợp đồng đã triển khai trước đây không tự cập nhật. `deploy:local` tạo hợp đồng mới với nguồn cung ban đầu, không chuyển số dư, hạn mức hay vai trò từ bản cũ. Khi mất khóa ký, hợp đồng này không thể xác nhận lệnh chuyển mới.
+- Hợp đồng đã triển khai trước đây không tự cập nhật. Hãy giữ khóa ký và dữ liệu mạng trong cùng bộ sao lưu. Khi mất khóa ký, hợp đồng này không thể xác nhận lệnh chuyển mới.
 - Đây là mô hình thử nghiệm cục bộ dùng ví mở khóa của Hardhat. Xác minh Gmail bảo vệ đăng nhập và các API quản trị. Người có quyền truy cập trực tiếp RPC hoặc khóa ví quản trị vẫn có thể gọi các hàm quản trị của hợp đồng. Không công khai cổng RPC hoặc dùng ví thử nghiệm cho tài sản thật.

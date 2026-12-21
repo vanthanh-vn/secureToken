@@ -20,6 +20,8 @@ export function Navbar({ activeTab, setActiveTab }) {
     isAdmin,
     userRoles,
     isRefreshing,
+    contractDeployed,
+    restoring,
     disconnectWallet,
     refreshData,
   } = useWeb3();
@@ -31,11 +33,11 @@ export function Navbar({ activeTab, setActiveTab }) {
     { id: "history", label: "Lịch sử giao dịch", icon: History, visible: true },
   ];
 
-  const navItems = account ? allNavItems.filter((item) => item.visible) : [];
+  const navItems = account && contractDeployed && !restoring ? allNavItems.filter((item) => item.visible) : [];
 
   const networkLabel =
     chainId === 31337
-      ? "Hardhat Local (31337)"
+      ? "SecureToken Local (31337)"
       : chainId === 1337
       ? "Ganache Local (1337)"
       : chainId === 11155111

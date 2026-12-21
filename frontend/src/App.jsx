@@ -4,6 +4,7 @@ import { Web3Provider, useWeb3 } from "./context/Web3Context";
 import { Navbar } from "./components/Navbar";
 import { WalletConnect } from "./components/WalletConnect";
 import { TxExplorerModal } from "./components/TxExplorerModal";
+import { TransferRequests } from "./components/TransferRequests";
 import { Toast } from "./components/Toast";
 import { AdminDashboard } from "./pages/AdminDashboard";
 import { FreezeManagement } from "./pages/FreezeManagement";
@@ -18,6 +19,9 @@ function MainApp() {
     tokenInfo,
     contractAddress,
     contractDeployed,
+    restoring,
+    refreshError,
+    isRefreshing,
     refreshData,
     acceptOwnership2Step,
     toast,
@@ -34,7 +38,7 @@ function MainApp() {
     if (!account || !tokenInfo.owner) return;
 
     if (!isAdmin) {
-      setActiveTab((prev) => (prev === "history" ? "history" : "wallet"));
+      setActiveTab(prev => ["history", "wallet-history"].includes(prev) ? prev : "wallet");
     } else if (!prevIsAdminRef.current) {
       setActiveTab("admin");
     }
@@ -43,10 +47,12 @@ function MainApp() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
+      <Navbar activeTab={activeTab === "wallet-history" ? "history" : activeTab} setActiveTab={setActiveTab} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {!account ? (
+        {restoring || (account && !contractDeployed && isRefreshing) ? (
+          <p role="status" className="py-12 text-center text-slate-300">Đang tải ví SecureToken…</p>
+        ) : !account ? (
           <WalletConnect />
         ) : !contractDeployed ? (
           /* Contract Not Deployed / Wrong Network Helper */
@@ -55,28 +61,20 @@ function MainApp() {
               <AlertCircle className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" />
               <div>
                 <h2 className="text-lg font-bold text-white">
-                  Không tìm thấy Smart Contract trên mạng hiện tại
+                  Chưa tải được dữ liệu ví
                 </h2>
                 <p className="text-sm text-slate-400 mt-1">
-                  Bạn đã kết nối thành công tới{" "}
-                  <strong className="text-slate-200">
-                    Local Node
-                  </strong>
-                  , nhưng chưa tìm thấy Contract tại địa chỉ hiện tại. Hãy chọn
-                  đúng mạng hoặc deploy lại Contract:
+                  {refreshError || "Kiểm tra node đang chạy và địa chỉ hợp đồng của mạng hiện tại."}
                 </p>
               </div>
             </div>
 
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-300 space-y-1.5">
               <p className="text-slate-500">
-                # Khởi chạy Hardhat Local Node &amp; deploy Contract:
+                Trong thư mục blockchain, chạy
               </p>
               <p className="text-emerald-300">
-                Terminal 1: cd blockchain &amp;&amp; npm run node
-              </p>
-              <p className="text-sky-300">
-                Terminal 2: cd blockchain &amp;&amp; npm run deploy:local
+                npm run node
               </p>
             </div>
 
@@ -88,6 +86,7 @@ function MainApp() {
                 Thử tải lại Contract
               </button>
             </div>
+            <TransferRequests />
 
           </div>
         ) : (
@@ -112,9 +111,10 @@ function MainApp() {
             )}
             {activeTab === "admin" && isAdmin && <AdminDashboard />}
             {activeTab === "freeze" && userRoles.isFreezer && <FreezeManagement />}
-            {activeTab === "history" && <TransactionHistory />}
+            {(activeTab === "history" || activeTab === "wallet-history") &&
+              <TransactionHistory key={activeTab} personal={activeTab === "wallet-history"} />}
             {(activeTab === "wallet" ||
-              (!isAdmin && activeTab !== "history")) && <UserWallet />}
+              (!isAdmin && !["history", "wallet-history"].includes(activeTab))) && <UserWallet onHistory={() => setActiveTab("wallet-history")} />}
           </>
         )}
       </main>

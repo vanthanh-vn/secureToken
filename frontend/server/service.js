@@ -1,4 +1,5 @@
-import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { createTransfers } from "./transfers.js";
 import { promisify } from "node:util";
 import { ethers } from "ethers";
 
@@ -22,12 +23,14 @@ function check(ok, message, status) {
 
 export function createService({ db, chain, env, deliver, verifyGoogle, now = Date.now }) {
   const adminEmail = normalize(env.ADMIN_EMAIL);
+  const transfers = createTransfers(db, chain, now);
   db.exec("CREATE TABLE IF NOT EXISTS users (idx INTEGER PRIMARY KEY, username TEXT UNIQUE, displayName TEXT, email TEXT UNIQUE, salt TEXT, hash TEXT, address TEXT UNIQUE)");
   const users = () => db.prepare("SELECT * FROM users").all();
   if (!db.prepare("PRAGMA table_info(users)").all().some(column => column.name === "googleSub")) {
     db.exec("ALTER TABLE users ADD COLUMN googleSub TEXT");
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(googleSub)");
+  db.exec("CREATE TABLE IF NOT EXISTS freeze_notes (txHash TEXT PRIMARY KEY, note TEXT NOT NULL)");
   const defaults = ["admin", "usera", "userb", "userc"].map((username, idx) => ({
     idx, username, displayName: idx ? "User " + "ABC"[idx - 1] : "Admin",
     email: idx ? normalize(env["USER_" + "ABC"[idx - 1] + "_EMAIL"]) : adminEmail,
@@ -79,13 +82,14 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
 
   async function issue(request, previousId) {
     const { kind, user, order } = request;
+    checkPasswordVersion(user);
     const email = kind === "admin" ? adminEmail : user.email;
     if (kind === "admin") check(gmail(email), "Kiểm tra ADMIN_EMAIL trong .securetoken/config.env.", 503);
-    const title = { register: "Xác nhận đăng ký", login: "Xác nhận đăng nhập",
+    const title = { register: "Xác nhận đăng ký", login: "Xác nhận đăng nhập", reset: "Đặt lại mật khẩu SecureToken",
       admin: "Xác minh 2 bước cho quyền Admin", transfer: "Xác nhận chuyển token" }[kind];
     const details = order
       ? ["Số lượng: " + order.amount + " SEC", "Từ: " + order.from, "Đến: " + order.to,
-        "Ví thao tác: " + user.address].join("\n")
+        "Ví thao tác: " + user.address, "Mã yêu cầu: " + request.requestId].join("\n")
       : "Tài khoản: @" + user.username + (kind === "register"
         ? "\nVí sẽ được cấp sau khi xác nhận mã." : "\nVí: " + user.address);
     const cooldown = "mail:" + kind + ":" + email;
@@ -96,19 +100,34 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     const expires = now() + 5 * minute;
     const slot = order ? "transfer:" + request.token : kind + ":" + user.email;
     const previous = pending.get(previousId);
-    for (const [key, item] of pending) if (item.slot === slot) pending.delete(key);
-    pending.set(id, { request, slot, digest: mac(id, code), expires, attempts: 5 });
+    if (order && !previousId && !transfers.create(request.requestId, user.address, order, id, expires)) {
+      return existingTransfer(user, order, request.requestId, request.token).then(result => {
+        check(result, "Mã yêu cầu không khả dụng.", 409);
+        return result;
+      });
+    }
+    if (order && previousId) transfers.renew(request.requestId, id, expires);
+    for (const [key, item] of pending) if (item.slot === slot) {
+      pending.delete(key);
+      if (order && key !== previousId) transfers.end(key, "cancelled");
+    }
+    const challenge = { id, kind, title, details, requestId: request.requestId, destination: email.slice(0, 2) + "***@gmail.com" };
+    pending.set(id, { request, slot, digest: mac(id, code), expires, attempts: 5, challenge });
     try {
       await deliver(email, title, details, code);
     } catch (err) {
+      if (order && !previousId) transfers.end(id, "failed");
       if (pending.delete(id)) {
         limits.delete(cooldown);
-        if (previous && previous.expires > now()) pending.set(previousId, previous);
+        if (previous && previous.expires > now()) {
+          pending.set(previousId, previous);
+          if (order) transfers.renew(request.requestId, previousId, previous.expires);
+        }
       }
       if (err instanceof ApiError) throw err;
       throw new ApiError("Không gửi được OTP. Kiểm tra Gmail và mật khẩu ứng dụng trên máy chủ.", 503);
     }
-    return { id, kind, title, details, destination: email.slice(0, 2) + "***@gmail.com",
+    return { ...challenge,
       expiresIn: Math.ceil((expires - now()) / 1000), resendIn: 60 };
   }
 
@@ -118,8 +137,33 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     return entry;
   }
 
+  function resumeTransfer(requestId, token) {
+    const item = [...pending.values()].find(p => p.request.kind === "transfer" && p.request.token === token &&
+      p.request.requestId === requestId && p.expires > now());
+    if (!item) return null;
+    const expiresIn = Math.ceil((item.expires - now()) / 1000);
+    return { ...item.challenge, expiresIn, resendIn: Math.max(0, expiresIn - 240) };
+  }
+
+  async function existingTransfer(user, order, requestId, token) {
+    const [row] = await transfers.lookup(user.address, requestId);
+    if (!row) return null;
+    check(row.from === order.from && row.to === order.to && ethers.parseEther(row.amount) === ethers.parseEther(order.amount),
+      "Mã yêu cầu này đã gắn với một lệnh chuyển khác.");
+    return (row.status === "waiting" && resumeTransfer(requestId, token)) || row;
+  }
+
+  function checkPasswordVersion(user) {
+    if (user.authSalt) check(db.prepare("SELECT salt FROM users WHERE idx=?").get(user.idx)?.salt === user.authSalt,
+      "Mật khẩu đã đổi. Vui lòng bắt đầu lại.");
+  }
+
   async function verify({ id, code }, token) {
     const item = pending.get(id);
+    if (!item && token && typeof id === "string") {
+      const existing = transfers.byChallenge(id, session(token).user.address);
+      if (existing) return existing;
+    }
     check(item && item.expires > now(), "Mã đã hết hạn hoặc không còn hiệu lực. Hãy gửi yêu cầu mới.");
     const { kind, order, token: bound } = item.request;
     let user = item.request.user;
@@ -128,13 +172,23 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       session(token);
     }
     if (typeof code !== "string" || !/^\d{6}$/.test(code) || !timingSafeEqual(item.digest, mac(id, code))) {
-      if (--item.attempts === 0) pending.delete(id);
+      if (--item.attempts === 0) {
+        pending.delete(id);
+        if (order) transfers.end(id, "cancelled");
+      }
       throw new ApiError(item.attempts ? "Mã không đúng. Còn " + item.attempts + " lần thử." :
         "Đã hết lượt thử. Vui lòng yêu cầu mã mới.");
     }
     // Consume synchronously before any RPC, database or email work.
     pending.delete(id);
-    if (kind === "transfer") return chain.transfer(user, order);
+    checkPasswordVersion(user);
+    if (kind === "reset") {
+      db.prepare("UPDATE users SET salt=?, hash=? WHERE idx=?").run(item.request.salt, item.request.hash, user.idx);
+      for (const [key, entry] of sessions) if (entry.user.idx === user.idx) sessions.delete(key);
+      for (const [key, entry] of pending) if (entry.request.user.idx === user.idx) pending.delete(key);
+      return { passwordChanged: true };
+    }
+    if (kind === "transfer") return transfers.submit(item.request.requestId, user, order);
 
     const addresses = await chain.accounts();
     if (kind === "register") {
@@ -145,12 +199,13 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     if (privileged && kind !== "admin") return issue({ kind: "admin", user });
     const key = secret();
     const admin = kind === "admin" && privileged;
-    sessions.set(key, { user, admin, until: now() + 30 * minute });
+    checkPasswordVersion(user);
     const accounts = directory().filter(u => addresses[u.idx]).map(u => ({
       index: u.idx, address: addresses[u.idx], label: u.displayName + " (#" + u.idx + ")", username: u.username,
     }));
-    return { token: key, admin, accounts, address: user.address, username: user.username,
-      displayName: user.displayName, expiresIn: 1800 };
+    const profile = { admin, accounts, address: user.address, username: user.username, displayName: user.displayName };
+    sessions.set(key, { user, admin, profile, until: now() + 30 * minute });
+    return { ...profile, token: key, expiresIn: 1800 };
   }
 
   return async function handle(action, body, token, ip) {
@@ -161,7 +216,10 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     if (action === "logout") {
       sessions.delete(token);
       if (token) {
-        for (const [id, item] of pending) if (item.request.token === token) pending.delete(id);
+        for (const [id, item] of pending) if (item.request.token === token) {
+          pending.delete(id);
+          transfers.end(id, "cancelled");
+        }
       }
       return {};
     }
@@ -170,6 +228,11 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       check(item && (!item.request.token || item.request.token === token), "Yêu cầu không còn hiệu lực.");
       if (action === "cancel") {
         pending.delete(body.id);
+        if (item.request.order) {
+          transfers.end(body.id, "cancelled");
+          const [row] = await transfers.lookup(item.request.user.address, item.request.requestId);
+          return row;
+        }
         return {};
       }
       if (item.request.token) session(token);
@@ -177,6 +240,18 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     }
     if (action === "verify") return verify(body, token);
     if (action === "google-config") return { clientId: env.GOOGLE_CLIENT_ID || "" };
+    if (action === "reset") {
+      limit("auth:" + ip, 20, 5 * minute);
+      const email = normalize(body.email);
+      check(gmail(email), "Vui lòng nhập Gmail đã đăng ký.");
+      check(typeof body.password === "string" && body.password.length >= 8 && body.password.length <= 128,
+        "Mật khẩu mới cần 8–128 ký tự.");
+      const user = db.prepare("SELECT idx,email,address,username,salt AS authSalt FROM users WHERE email=? AND hash IS NOT NULL AND googleSub IS NULL").get(canonical(email));
+      check(user, "Chức năng này dành cho Gmail đã tự đăng ký bằng mật khẩu SecureToken.");
+      const salt = secret();
+      const hash = (await derive(body.password, salt, 64)).toString("hex");
+      return issue({ kind: "reset", user, salt, hash });
+    }
     if (action === "google") {
       limit("auth:" + ip, 20, 5 * minute);
       check(env.GOOGLE_CLIENT_ID && verifyGoogle, "Chưa cấu hình GOOGLE_CLIENT_ID.", 503);
@@ -241,9 +316,31 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       check(address && (!record.address || record.address === address), "Ví không khớp với mạng hiện tại.");
       const { idx, displayName, email } = record;
       return issue({ kind: idx === 0 ? "admin" : "login",
-        user: { idx, username: record.username, displayName, email, address } });
+        user: { idx, username: record.username, displayName, email, address, authSalt: record.salt } });
     }
-    const { user, admin } = session(token);
+    const { user, admin, profile, until } = session(token);
+    if (action === "transfer-history") {
+      const before = body.before ?? Number.MAX_SAFE_INTEGER;
+      check(Number.isSafeInteger(before) && before > 0, "Vị trí trang lịch sử không hợp lệ.");
+      return transfers.history(user.address, before);
+    }
+    if (action === "transfer-requests") {
+      check(body.requestId === undefined || (typeof body.requestId === "string" && body.requestId.length === 36),
+        "Mã yêu cầu không hợp lệ.");
+      const requests = await transfers.lookup(user.address, body.requestId);
+      const resumable = new Set([...pending.values()].filter(item => item.request.token === token).map(item => item.request.requestId));
+      return { requests: requests.map(row => ({ ...row, canVerify: row.status === "waiting" && resumable.has(row.requestId) })) };
+    }
+    if (action === "transfer-resume") {
+      const challenge = resumeTransfer(body.requestId, token);
+      check(challenge, "Mã OTP không còn trong phiên này. Hãy tra lại kết quả yêu cầu.");
+      return challenge;
+    }
+    if (action === "resume") return { ...profile, expiresIn: Math.ceil((until - now()) / 1000) };
+    if (action === "freeze-notes") {
+      if (!admin || !await chain.privileged(user.address)) return {};
+      return Object.fromEntries(db.prepare("SELECT txHash,note FROM freeze_notes").all().map(row => [row.txHash, row.note]));
+    }
     if (action === "transfer") {
       check(ethers.isAddress(body.to) && body.to !== ethers.ZeroAddress, "Địa chỉ người nhận không hợp lệ.");
       const from = body.from === undefined ? user.address : body.from;
@@ -251,8 +348,14 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       check(typeof body.amount === "string" && /^\d{1,8}(\.\d{1,18})?$/.test(body.amount) &&
         ethers.parseEther(body.amount) > 0n, "Số lượng phải lớn hơn 0 và có tối đa 18 chữ số thập phân.");
       const order = { from: ethers.getAddress(from), to: ethers.getAddress(body.to), amount: body.amount };
+      const requestId = body.requestId ?? randomUUID();
+      check(typeof requestId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId),
+        "Mã yêu cầu chuyển SEC không hợp lệ.");
+      const existing = await existingTransfer(user, order, requestId, token);
+      if (existing) return existing;
       await chain.validate(user, order);
-      return issue({ kind: "transfer", user, order, token });
+      if (resumeTransfer(requestId, token)) return existingTransfer(user, order, requestId, token);
+      return issue({ kind: "transfer", user, order, token, requestId });
     }
     check(action === "write", "Yêu cầu không hợp lệ.");
     const { method, args } = body;
@@ -261,6 +364,16 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       "freezeAccount", "unfreezeAccount", "transferOwnership", "acceptOwnership");
     check(allowed.includes(method) && Array.isArray(args) && args.every(a => typeof a === "string"),
       "Cần xác thực phù hợp cho thao tác này.", 403);
-    return chain.write(user, method, args);
+    const note = method === "freezeAccount" ? body.note : undefined;
+    check(note === undefined || (typeof note === "string" && note.length <= 2000), "Ghi chú tối đa 2000 ký tự.");
+    const transaction = await chain.write(user, method, args);
+    if (note?.trim()) {
+      try {
+        db.prepare("INSERT INTO freeze_notes (txHash,note) VALUES (?,?)").run(transaction.hash, note.trim());
+      } catch {
+        return { ...transaction, warning: "Ví đã đóng băng nhưng chưa lưu được ghi chú vào cơ sở dữ liệu." };
+      }
+    }
+    return transaction;
   };
 }

@@ -22,4 +22,9 @@ export default defineConfig({
   }],
   server: localServer,
   preview: localServer,
+  build: {
+    rollupOptions: {
+      output: { manualChunks: { ethers: ["ethers"], react: ["react", "react-dom"] } },
+    },
+  },
 });

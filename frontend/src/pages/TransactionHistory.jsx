@@ -1,437 +1,175 @@
-import React, { useState, useMemo, useEffect } from "react";
-import {
-  History,
-  Search,
-  ArrowUpRight,
-  ArrowDownLeft,
-  Snowflake,
-  Unlock,
-  Filter,
-} from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { History } from "lucide-react";
 import { useWeb3 } from "../context/Web3Context";
-import {
-  formatToken,
-  shortenAddress,
-  formatTimestamp,
-} from "../utils/format";
+import { api } from "../utils/api";
+import { formatTimestamp, formatToken, shortenAddress } from "../utils/format";
+import { historyTime, inDateRange, matchesTransfer, mergeHistory, transferStatus } from "../utils/history";
 
-export function TransactionHistory() {
-  const {
-    account,
-    isAdmin,
-    tokenInfo,
-    transfers,
-    freezeHistory,
-    getAddressLabel,
-    openTxExplorer,
-  } = useWeb3();
+const empty = { search: "", type: "", status: "", start: "", end: "" };
+const types = { Transfer: "Chuyển SEC", SENT: "Gửi đi", RECEIVED: "Nhận vào", DELEGATED: "Theo hạn mức",
+  Mint: "Phát hành", Burn: "Đốt token" };
+const control = "block mt-1 w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white";
+const smallButton = "px-3 py-2 rounded-lg border border-slate-700 text-sm text-sky-300 disabled:opacity-40";
 
-  const [tab, setTab] = useState("transfers"); // "transfers" | "freeze"
-  const [searchQuery, setSearchQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState("ALL");
-  const [onlyMine, setOnlyMine] = useState(false);
-
-  // Reset filter when switching between Admin and User
+function useRequestHistory(account, revision) {
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   useEffect(() => {
-    setTypeFilter("ALL");
-    setSearchQuery("");
-    if (!isAdmin) setOnlyMine(true);
-  }, [isAdmin, account]);
-
-  const meLower = (account || "").toLowerCase();
-
-  // Base scoped datasets according to Role Permission Matrix:
-  // - Admin: all transactions, all Mint/Burn, all Freeze/Unfreeze, search any wallet
-  // - User: ONLY own sent/received transactions, ONLY own wallet's Freeze/Unfreeze history
-  const scopedTransfers = useMemo(() => {
-    if (isAdmin && !onlyMine) return transfers;
-    return transfers.filter(
-      (tx) =>
-        tx.from.toLowerCase() === meLower || tx.to.toLowerCase() === meLower
-    );
-  }, [transfers, isAdmin, onlyMine, meLower]);
-
-  const scopedFreeze = useMemo(() => {
-    if (isAdmin && !onlyMine) return freezeHistory;
-    return freezeHistory.filter(
-      (item) => item.account.toLowerCase() === meLower
-    );
-  }, [freezeHistory, isAdmin, onlyMine, meLower]);
-
-  const filteredTransfers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return scopedTransfers.filter((tx) => {
-      if (isAdmin) {
-        if (typeFilter !== "ALL" && tx.type.toUpperCase() !== typeFilter) {
-          return false;
-        }
-      } else {
-        if (typeFilter === "SENT" && tx.from.toLowerCase() !== meLower) {
-          return false;
-        }
-        if (typeFilter === "RECEIVED" && tx.to.toLowerCase() !== meLower) {
-          return false;
-        }
+    let active = true, running = false, timer;
+    const controller = new AbortController();
+    async function load() {
+      if (running) return;
+      running = true;
+      clearTimeout(timer);
+      try {
+        const rows = [];
+        let before;
+        do {
+          const page = await api("transfer-history", { before }, controller.signal);
+          if (!active) return;
+          rows.push(...page.requests);
+          before = page.next;
+        } while (before);
+        setRequests(rows);
+        setError("");
+        if (rows.some(r => ["submitted", "waiting", "preparing"].includes(r.status))) timer = setTimeout(load, 7000);
+      } catch {
+        if (active) setError("Chưa cập nhật được các yêu cầu chuyển SEC. Hãy thử Làm mới.");
+      } finally {
+        running = false;
+        if (active) setLoading(false);
       }
+    }
+    setLoading(true);
+    load();
+    window.addEventListener("focus", load);
+    window.addEventListener("online", load);
+    return () => {
+      active = false;
+      controller.abort();
+      clearTimeout(timer);
+      window.removeEventListener("focus", load);
+      window.removeEventListener("online", load);
+    };
+  }, [account, revision]);
+  return { requests, loading, error };
+}
 
-      if (q) {
-        if (isAdmin) {
-          const fromName = (getAddressLabel(tx.from) || "").toLowerCase();
-          const toName = (getAddressLabel(tx.to) || "").toLowerCase();
-          return (
-            fromName.includes(q) ||
-            toName.includes(q) ||
-            tx.from.toLowerCase().includes(q) ||
-            tx.to.toLowerCase().includes(q) ||
-            tx.txHash.toLowerCase().includes(q)
-          );
-        }
-        // User can only search by Tx Hash within their own related transactions
-        return tx.txHash.toLowerCase().includes(q);
-      }
-      return true;
-    });
-  }, [scopedTransfers, isAdmin, typeFilter, searchQuery, meLower, getAddressLabel]);
-
-  const filteredFreeze = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return scopedFreeze.filter((item) => {
-      if (!q) return true;
-      if (isAdmin) {
-        const accName = (getAddressLabel(item.account) || "").toLowerCase();
-        const adminName = (getAddressLabel(item.admin) || "").toLowerCase();
-        return (
-          accName.includes(q) ||
-          adminName.includes(q) ||
-          item.account.toLowerCase().includes(q) ||
-          item.admin.toLowerCase().includes(q) ||
-          (item.reason || "").toLowerCase().includes(q) ||
-          item.txHash.toLowerCase().includes(q)
-        );
-      }
-      return (
-        (item.reason || "").toLowerCase().includes(q) ||
-        item.txHash.toLowerCase().includes(q)
-      );
-    });
-  }, [scopedFreeze, isAdmin, searchQuery, getAddressLabel]);
-
-  const adminFilterOptions = [
-    { id: "ALL", label: "ALL" },
-    { id: "TRANSFER", label: "TRANSFER" },
-    { id: "MINT", label: "MINT" },
-    { id: "BURN", label: "BURN" },
-  ];
-
-  const userFilterOptions = [
-    { id: "ALL", label: "Tất cả" },
-    { id: "SENT", label: "Gửi đi" },
-    { id: "RECEIVED", label: "Nhận vào" },
-  ];
-
-  return (
-    <div className="space-y-6">
-      {/* Header & Controls */}
-      <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-sky-500/15 text-sky-400">
-              <History className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-white">
-                {isAdmin
-                  ? "Lịch sử giao dịch & Sự kiện toàn hệ thống"
-                  : "Lịch sử giao dịch cá nhân"}
-              </h2>
-              <p className="text-xs text-slate-400">
-                {isAdmin
-                  ? "Quyền Admin: xem toàn bộ giao dịch, Mint/Burn, Freeze/Unfreeze và tìm kiếm mọi địa chỉ ví"
-                  : "Chế độ bảo mật User: chỉ hiển thị giao dịch gửi/nhận và lịch sử đóng băng liên quan đến ví của bạn"}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setTab("transfers")}
-              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-                tab === "transfers"
-                  ? "bg-sky-500/20 text-sky-300 border border-sky-500/30"
-                  : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200"
-              }`}
-            >
-              {isAdmin
-                ? `Giao dịch Token (${scopedTransfers.length})`
-                : `Giao dịch của tôi (${scopedTransfers.length})`}
-            </button>
-            <button
-              onClick={() => setTab("freeze")}
-              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-                tab === "freeze"
-                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                  : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200"
-              }`}
-            >
-              {isAdmin
-                ? `Lịch sử Freeze/Unfreeze (${scopedFreeze.length})`
-                : `Lịch sử Freeze ví tôi (${scopedFreeze.length})`}
-            </button>
-          </div>
-        </div>
-
-        {/* Search & Filters */}
-        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/80">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                isAdmin
-                  ? "Tìm mọi địa chỉ ví (0x...), tên User, Tx Hash hoặc lý do..."
-                  : "Tìm theo Transaction Hash trong giao dịch của ví bạn..."
-              }
-              className="w-full pl-10 pr-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
-            />
-          </div>
-
-          {tab === "transfers" && (
-            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
-              <Filter className="w-3.5 h-3.5 text-slate-500 ml-2 mr-1" />
-              {(isAdmin ? adminFilterOptions : userFilterOptions).map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => setTypeFilter(f.id)}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                    typeFilter === f.id
-                      ? "bg-slate-800 text-white"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {isAdmin && (
-            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={onlyMine}
-                onChange={(e) => setOnlyMine(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-0"
-              />
-              Chỉ ví Admin hiện tại
-            </label>
-          )}
-        </div>
+export function TransactionHistory({ personal }) {
+  const { account, isAdmin, tokenInfo, transfers, freezeHistory, getAddressLabel, openTxExplorer, refreshData } = useWeb3();
+  const [tab, setTab] = useState("transfers");
+  const [mine, setMine] = useState(Boolean(personal));
+  const [filters, setFilters] = useState(empty);
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const { requests, loading, error } = useRequestHistory(account, revision);
+  const isToken = tab === "transfers";
+  const global = isAdmin && !mine;
+  const isMine = address => address?.toLowerCase() === account.toLowerCase();
+  const merged = useMemo(() => mergeHistory(transfers, requests), [transfers, requests]);
+  const tokens = merged.filter(t => global || [t.actor, t.from, t.to].some(isMine));
+  const freezes = freezeHistory.filter(t => global || isMine(t.account));
+  const invalid = filters.start && filters.end && filters.start > filters.end;
+  const term = filters.search.trim().toLowerCase();
+  const filtered = isToken ? tokens.filter(t => matchesTransfer(t, filters, account, getAddressLabel)) :
+    freezes.filter(t => inDateRange(t.timestamp * 1000, filters.start, filters.end) &&
+      (!filters.type || filters.type === t.action) && (!term ||
+        [t.txHash, t.account, t.admin, t.reason, getAddressLabel(t.account), getAddressLabel(t.admin)]
+          .some(value => value?.toLowerCase().includes(term))));
+  const pages = Math.max(1, Math.ceil(filtered.length / 20));
+  const current = Math.min(page, pages);
+  const rows = filtered.slice((current - 1) * 20, current * 20);
+  function filter(key, value) {
+    setFilters(previous => ({ ...previous, [key]: value }));
+    setPage(1);
+  }
+  function changeTab(next) {
+    setTab(next);
+    setFilters(prev => ({ ...prev, type: "", status: "" }));
+    setPage(1);
+  }
+  function wallet(address) {
+    return <span title={address}>{getAddressLabel(address) && <span className="block">{getAddressLabel(address)}</span>}
+      <span className="font-mono text-xs text-slate-400">{shortenAddress(address)}</span></span>;
+  }
+  function kind(tx) {
+    if (tx.type !== "Transfer") return types[tx.type];
+    if (tx.actor && tx.actor.toLowerCase() !== tx.from.toLowerCase()) return types.DELEGATED;
+    if (isMine(tx.from) && isMine(tx.to)) return "Chuyển nội bộ";
+    return isMine(tx.from) ? types.SENT : isMine(tx.to) ? types.RECEIVED : types.Transfer;
+  }
+  return <div className="space-y-5">
+    <section className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-lg font-bold"><History className="w-5 text-sky-400"/>
+          {global ? "Lịch sử giao dịch hệ thống" : "Lịch sử ví của tôi"}</h2>
+        <button className={smallButton} onClick={() => { setRevision(n => n + 1); refreshData(); }}>Làm mới</button>
+      </header>
+      <div className="flex flex-wrap items-center gap-3">
+        {[["transfers", "Giao dịch SEC"], ["freeze", "Đóng băng / Mở khóa"]].map(([id, name]) =>
+          <button key={id} aria-pressed={tab === id} onClick={() => changeTab(id)}
+            className={smallButton + (tab === id ? " bg-sky-900/50" : "")}>{name}</button>)}
+        {isAdmin && <label className="text-sm text-slate-300"><input type="checkbox" checked={mine}
+          onChange={e => { setMine(e.target.checked); setPage(1); }}/> Chỉ ví của tôi</label>}
       </div>
-
-      {/* Table */}
-      <div className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden">
-        <div className="overflow-x-auto">
-          {tab === "transfers" ? (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-950/60 text-xs uppercase text-slate-400">
-                <tr>
-                  <th className="px-6 py-3">Loại</th>
-                  <th className="px-6 py-3">Từ ví (From)</th>
-                  <th className="px-6 py-3">Đến ví (To)</th>
-                  <th className="px-6 py-3 text-right">Số lượng</th>
-                  <th className="px-6 py-3">Block</th>
-                  <th className="px-6 py-3">Thời gian</th>
-                  <th className="px-6 py-3">Tx Hash</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {filteredTransfers.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="7"
-                      className="px-6 py-10 text-center text-slate-500"
-                    >
-                      {isAdmin
-                        ? "Không tìm thấy giao dịch token phù hợp."
-                        : "Ví của bạn chưa có giao dịch gửi hoặc nhận nào."}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredTransfers.map((tx) => {
-                    const isMineSent =
-                      account &&
-                      tx.from.toLowerCase() === account.toLowerCase();
-                    return (
-                      <tr
-                        key={tx.id}
-                        className="hover:bg-slate-800/40 transition-colors"
-                      >
-                        <td className="px-6 py-3.5">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                              tx.type === "Mint"
-                                ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
-                                : tx.type === "Burn"
-                                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                                : isMineSent
-                                ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-                                : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                            }`}
-                          >
-                            {tx.type === "Transfer" &&
-                              (isMineSent ? (
-                                <ArrowUpRight className="w-3 h-3" />
-                              ) : (
-                                <ArrowDownLeft className="w-3 h-3" />
-                              ))}
-                            {!isAdmin && tx.type === "Transfer"
-                              ? isMineSent
-                                ? "Gửi đi"
-                                : "Nhận vào"
-                              : tx.type}
-                          </span>
-                        </td>
-                        <td className="px-6 py-3.5 text-xs">
-                          {getAddressLabel(tx.from) && (
-                            <div className="font-semibold text-white">
-                              {getAddressLabel(tx.from)}
-                            </div>
-                          )}
-                          <div className="font-mono text-slate-400">
-                            {shortenAddress(tx.from)}
-                          </div>
-                        </td>
-                        <td className="px-6 py-3.5 text-xs">
-                          {getAddressLabel(tx.to) && (
-                            <div className="font-semibold text-white">
-                              {getAddressLabel(tx.to)}
-                            </div>
-                          )}
-                          <div className="font-mono text-slate-400">
-                            {shortenAddress(tx.to)}
-                          </div>
-                        </td>
-                        <td className="px-6 py-3.5 text-right font-mono font-semibold text-white">
-                          {formatToken(tx.value, tokenInfo.decimals)}{" "}
-                          <span className="text-xs text-slate-400">
-                            {tokenInfo.symbol}
-                          </span>
-                        </td>
-                        <td className="px-6 py-3.5 font-mono text-xs text-slate-400">
-                          #{tx.blockNumber}
-                        </td>
-                        <td className="px-6 py-3.5 text-xs text-slate-400">
-                          {formatTimestamp(tx.timestamp)}
-                        </td>
-                        <td className="px-6 py-3.5 font-mono text-xs">
-                          <button
-                            onClick={() => openTxExplorer(tx)}
-                            title="Mở Blockchain Explorer"
-                            className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 transition-colors"
-                          >
-                            {shortenAddress(tx.txHash, 8, 6)}
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-950/60 text-xs uppercase text-slate-400">
-                <tr>
-                  <th className="px-6 py-3">Sự kiện</th>
-                  <th className="px-6 py-3">Ví mục tiêu</th>
-                  <th className="px-6 py-3">Lý do / Ghi chú</th>
-                  <th className="px-6 py-3">Admin</th>
-                  <th className="px-6 py-3">Thời gian</th>
-                  <th className="px-6 py-3">Tx Hash</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {filteredFreeze.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="6"
-                      className="px-6 py-10 text-center text-slate-500"
-                    >
-                      {isAdmin
-                        ? "Chưa có sự kiện Freeze/Unfreeze nào trên toàn hệ thống."
-                        : "Ví của bạn chưa từng có lịch sử bị đóng băng hoặc mở khóa."}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredFreeze.map((item) => (
-                    <tr
-                      key={item.id}
-                      className="hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="px-6 py-3.5">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                            item.action === "FREEZE"
-                              ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-                              : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                          }`}
-                        >
-                          {item.action === "FREEZE" ? (
-                            <Snowflake className="w-3 h-3" />
-                          ) : (
-                            <Unlock className="w-3 h-3" />
-                          )}
-                          {item.action === "FREEZE"
-                            ? "AccountFrozen"
-                            : "AccountUnfrozen"}
-                        </span>
-                      </td>
-                      <td className="px-6 py-3.5 text-xs">
-                        {getAddressLabel(item.account) && (
-                          <div className="font-semibold text-white">
-                            {getAddressLabel(item.account)}
-                          </div>
-                        )}
-                        <div className="font-mono text-slate-400">
-                          {shortenAddress(item.account)}
-                        </div>
-                      </td>
-                      <td className="px-6 py-3.5 text-xs text-slate-300">
-                        {item.reasonCode > 0 && (
-                          <span className="font-mono text-rose-300 mr-1.5">
-                            [Code {item.reasonCode}]
-                          </span>
-                        )}
-                        {item.reason}
-                      </td>
-                      <td className="px-6 py-3.5 text-xs text-slate-300">
-                        {getAddressLabel(item.admin) ||
-                          shortenAddress(item.admin)}
-                      </td>
-                      <td className="px-6 py-3.5 text-xs text-slate-400">
-                        {formatTimestamp(item.timestamp)}
-                      </td>
-                      <td className="px-6 py-3.5 font-mono text-xs">
-                        <button
-                          onClick={() => openTxExplorer(item)}
-                          title="Mở Blockchain Explorer"
-                          className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 transition-colors"
-                        >
-                          {shortenAddress(item.txHash, 8, 6)}
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
+      {global && isToken && <p className="text-xs text-slate-400">Giao dịch toàn mạng và yêu cầu OTP của ví đang đăng nhập.</p>}
+      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 text-xs text-slate-300">
+        <label>Từ ngày<input className={control} type="date" value={filters.start} max={filters.end || undefined}
+          onChange={e => filter("start", e.target.value)}/></label>
+        <label>Đến hết ngày<input className={control} type="date" value={filters.end} min={filters.start || undefined}
+          onChange={e => filter("end", e.target.value)}/></label>
+        <label>Loại giao dịch<select className={control} value={filters.type} onChange={e => filter("type", e.target.value)}>
+          <option value="">Tất cả loại</option>{Object.entries(isToken ? types : { FREEZE: "Đóng băng", UNFREEZE: "Mở khóa" })
+            .map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+        {isToken && <label>Trạng thái<select className={control} value={filters.status} onChange={e => filter("status", e.target.value)}>
+          <option value="">Tất cả trạng thái</option>{Object.entries(transferStatus).map(([id, name]) =>
+            <option key={id} value={id}>{id === "confirmed" ? "Đã xác nhận" : name}</option>)}</select></label>}
       </div>
-    </div>
-  );
+      <div className="flex flex-wrap items-center gap-3">
+        <input aria-label="Tìm trong lịch sử" className={control + " flex-1 min-w-48"} type="search" value={filters.search}
+          placeholder={isToken ? "Tên, địa chỉ ví, mã yêu cầu hoặc mã giao dịch" : "Ví, lý do hoặc mã giao dịch"}
+          onChange={e => filter("search", e.target.value)}/>
+        <button className={smallButton} onClick={() => { setFilters(empty); setPage(1); }}>Xóa bộ lọc</button>
+      </div>
+      {invalid && <p role="alert" className="text-amber-300">Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.</p>}
+      {isToken && (filters.start || filters.end) && !invalid &&
+        <p className="text-xs text-slate-400">Lọc theo ngày tạo yêu cầu trên máy bạn. Giao dịch chỉ có trên blockchain dùng ngày ghi block.</p>}
+    </section>
+    <section className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+      {isToken && error && <p role="alert" className="p-3 text-amber-300">{error}</p>}
+      {isToken && loading && <p role="status" className="p-3 text-slate-400">Đang cập nhật lịch sử…</p>}
+      <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+        <thead className="bg-slate-950 text-slate-400"><tr>{(isToken ?
+          ["Thời gian", "Loại", "Từ ví", "Đến ví", "Số lượng", "Trạng thái", ""] :
+          ["Thời gian", "Sự kiện", "Ví mục tiêu", "Quản trị viên", "Lý do", ""]).map(h =>
+            <th key={h} className="px-4 py-3 whitespace-nowrap">{h || <span className="sr-only">Chi tiết</span>}</th>)}</tr></thead>
+        <tbody className="divide-y divide-slate-800">{rows.map(tx => <tr key={tx.id}
+          onClick={() => openTxExplorer(tx)} className="cursor-pointer hover:bg-slate-800/60">
+          <td className="px-4 py-3 text-xs">{formatTimestamp(historyTime(tx) / 1000)}</td>
+          {isToken ? <>
+            <td className="px-4">{kind(tx)}</td><td className="px-4">{wallet(tx.from)}</td><td className="px-4">{wallet(tx.to)}</td>
+            <td className="px-4 whitespace-nowrap font-mono">{formatToken(tx.value, tokenInfo.decimals)} {tokenInfo.symbol}</td>
+            <td className={"px-4 " + (tx.status === "confirmed" ? "text-emerald-300" : "text-slate-300")}>
+              {tx.status === "confirmed" ? "Đã xác nhận" : transferStatus[tx.status]}</td>
+          </> : <>
+            <td className="px-4">{tx.action === "FREEZE" ? "Đóng băng" : "Mở khóa"}</td>
+            <td className="px-4">{wallet(tx.account)}</td><td className="px-4">{wallet(tx.admin)}</td>
+            <td className="px-4">{tx.reasonCode > 0 && "#" + tx.reasonCode + " "}{tx.reason}</td>
+          </>}
+          <td className="px-4"><button className="text-sky-300 whitespace-nowrap" onClick={e => {
+            e.stopPropagation(); openTxExplorer(tx);
+          }}>Xem chi tiết</button></td>
+        </tr>)}</tbody>
+      </table></div>
+      {!rows.length && !(isToken && loading) && !invalid &&
+        <p className="p-6 text-center text-slate-400">Không có giao dịch phù hợp với bộ lọc.</p>}
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 px-4 py-3 text-xs text-slate-400">
+        <span>{filtered.length} kết quả · Trang {current}/{pages}</span><div className="flex gap-2">
+          <button className={smallButton} disabled={current === 1} onClick={() => setPage(current - 1)}>Trước</button>
+          <button className={smallButton} disabled={current === pages} onClick={() => setPage(current + 1)}>Sau</button>
+        </div>
+      </footer>
+    </section>
+  </div>;
 }

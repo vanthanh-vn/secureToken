@@ -7,6 +7,18 @@ async function main() {
 
   const [deployer] = await hre.ethers.getSigners();
   const network = await hre.ethers.provider.getNetwork();
+  if (hre.network.name === "localhost") {
+    const manifest = path.resolve(__dirname, "../../.securetoken/deployment.json");
+    if (fs.existsSync(manifest)) {
+      const saved = JSON.parse(fs.readFileSync(manifest, "utf8"));
+      const genesis = await hre.ethers.provider.getBlock(0);
+      if (genesis.hash !== saved.genesis || await hre.ethers.provider.getCode(saved.address) === "0x") {
+        throw new Error("Mạng đang chạy không khớp bản lưu. Hãy kiểm tra npm run node.");
+      }
+      console.log("Đang sử dụng hợp đồng đã lưu:", saved.address);
+      return;
+    }
+  }
 
   console.log("========================================");
   console.log("Deploying SecureToken (SEC)...");

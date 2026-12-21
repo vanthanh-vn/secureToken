@@ -9,13 +9,14 @@ import React, {
 } from "react";
 import { ethers } from "ethers";
 import contractArtifact from "../contracts/SecureToken.json";
-import { api, setSession } from "../utils/api";
+import { api, hasSession, setSession } from "../utils/api";
 import { parseWeb3Error } from "../utils/format";
 
 const Web3Context = createContext(null);
 
 const STORAGE_CONTACTS_KEY = "securetoken_address_book";
-const STORAGE_OFFCHAIN_NOTES_KEY = "securetoken_freeze_offchain_notes";
+const contactKey = address => [STORAGE_CONTACTS_KEY, contractArtifact.chainId,
+  contractArtifact.address.toLowerCase(), address.toLowerCase()].join(":");
 function loadJsonStorage(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -26,6 +27,14 @@ function loadJsonStorage(key, fallback) {
 }
 
 export function Web3Provider({ children }) {
+  const [generation, setGeneration] = useState(0);
+  const reset = useCallback(() => setGeneration(value => value + 1), []);
+  return <WalletSession key={generation} reset={reset}>{children}</WalletSession>;
+}
+
+function WalletSession({ children, reset }) {
+  const [restoring, setRestoring] = useState(hasSession);
+  const [refreshError, setRefreshError] = useState("");
   const [localAccounts, setLocalAccounts] = useState([]); // [{ index, address, label }]
   const [account, setAccount] = useState("");
   const [chainId, setChainId] = useState(null);
@@ -40,13 +49,9 @@ export function Web3Provider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
 
   // User Address Book (custom wallet names saved in localStorage)
-  const [customContacts, setCustomContacts] = useState(() =>
-    loadJsonStorage(STORAGE_CONTACTS_KEY, {})
-  );
+  const [customContacts, setCustomContacts] = useState({});
   // Off-chain freeze notes (privacy-safe: kept off-chain while contract stores reasonCode 1-4)
-  const [offchainFreezeNotes, setOffchainFreezeNotes] = useState(() =>
-    loadJsonStorage(STORAGE_OFFCHAIN_NOTES_KEY, {})
-  );
+  const [offchainFreezeNotes, setOffchainFreezeNotes] = useState({});
 
   // Built-in Blockchain Explorer modal state
   const [explorerTx, setExplorerTx] = useState(null);
@@ -140,7 +145,7 @@ export function Web3Provider({ children }) {
         } else {
           next[key] = trimmedName;
         }
-        localStorage.setItem(STORAGE_CONTACTS_KEY, JSON.stringify(next));
+        localStorage.setItem(contactKey(account), JSON.stringify(next));
         return next;
       });
       showToast(
@@ -150,7 +155,7 @@ export function Web3Provider({ children }) {
       );
       return true;
     },
-    [showToast]
+    [showToast, account]
   );
 
   const getAddressLabel = useCallback(
@@ -218,32 +223,36 @@ export function Web3Provider({ children }) {
   // =========================================================================
   const openTxExplorer = useCallback(
     async (txData) => {
-      if (!txData?.txHash) return;
+      if (!txData?.txHash) {
+        if (txData?.requestId) setExplorerTx({ ...txData, loadingReceipt: false, receipt: null });
+        return;
+      }
       setExplorerTx({ ...txData, loadingReceipt: true, receipt: null });
       if (!provider) {
         setExplorerTx({ ...txData, loadingReceipt: false, receipt: null });
         return;
       }
       try {
-        const [receipt, txObj] = await Promise.all([
-          provider.getTransactionReceipt(txData.txHash),
-          provider.getTransaction(txData.txHash),
-        ]);
-        setExplorerTx({
+        const receipt = await provider.getTransactionReceipt(txData.txHash);
+        const block = receipt && !txData.timestamp
+          ? await provider.getBlock(receipt.blockNumber).catch(() => null) : null;
+        setExplorerTx(current => current?.txHash !== txData.txHash ? current : ({
           ...txData,
+          timestamp: txData.timestamp || block?.timestamp,
           loadingReceipt: false,
           receipt: receipt
             ? {
-                status: receipt.status === 1 ? "Success" : "Failed",
+                status: receipt.status === 1 ? "Success" : receipt.status === 0 ? "Failed" : "Unknown",
                 blockNumber: receipt.blockNumber,
                 gasUsed: receipt.gasUsed?.toString() || "0",
-                from: receipt.from || txObj?.from || txData.from,
-                to: receipt.to || txObj?.to || txData.to,
+                from: receipt.from || txData.from,
+                to: receipt.to || txData.to,
               }
             : null,
-        });
+        }));
       } catch {
-        setExplorerTx({ ...txData, loadingReceipt: false, receipt: null });
+        setExplorerTx(current => current?.txHash !== txData.txHash ? current :
+          { ...txData, loadingReceipt: false, receipt: null });
       }
     },
     [provider]
@@ -273,7 +282,6 @@ export function Web3Provider({ children }) {
           setIsRefreshing(false);
           return;
         }
-        setContractDeployed(true);
 
         const activeContract =
           overrideContract ||
@@ -402,13 +410,13 @@ export function Web3Provider({ children }) {
         ]);
 
         // Reconstruct currently frozen accounts from AccountFrozen events (Section 2.3)
-        const candidateFrozen = new Set();
+        const candidateFrozen = new Map();
         frozenEvents.forEach((ev) => {
-          if (ev.args?.account) candidateFrozen.add(ev.args.account);
+          if (ev.args?.account) candidateFrozen.set(ev.args.account, ev.transactionHash);
         });
 
         const frozenChecks = await Promise.all(
-          Array.from(candidateFrozen).map(async (addr) => {
+          Array.from(candidateFrozen.keys()).map(async (addr) => {
             const frozenNow = await activeContract.isFrozen(addr);
             if (!frozenNow) return null;
             const [reason, reasonCode, fAt, bal] = await Promise.all([
@@ -428,6 +436,9 @@ export function Web3Provider({ children }) {
         );
         const activeFrozenDetails = frozenChecks.filter(Boolean);
         setFrozenAccounts(activeFrozenDetails);
+        const notes = activeFrozenDetails.length ? await api("freeze-notes") : {};
+        setOffchainFreezeNotes(Object.fromEntries(activeFrozenDetails.map(({ address }) =>
+          [address.toLowerCase(), notes[candidateFrozen.get(address)] || ""])));
 
         // Reconstruct current Role Members for Multi-Admin panel
         if (minterRoleHash && freezerRoleHash && pauserRoleHash) {
@@ -621,7 +632,11 @@ export function Web3Provider({ children }) {
         ].sort((a, b) => b.blockNumber - a.blockNumber || b.timestamp - a.timestamp);
 
         setAdminLogs(allAdminLogs);
+        setContractDeployed(true);
+        setRefreshError("");
       } catch (err) {
+        setContractDeployed(false);
+        setRefreshError("Không đọc được dữ liệu hiện tại. Hãy kiểm tra node rồi bấm thử lại.");
         console.error("refreshData error:", err);
       } finally {
         setIsRefreshing(false);
@@ -633,34 +648,40 @@ export function Web3Provider({ children }) {
   // =========================================================================
   // Only an OTP-verified server session can select the wallet. The browser
   // has a read-only provider and cannot request another account's signer.
-  const finishLogin = async ({ token, accounts, expiresIn, ...user }) => {
+  const finishLogin = async ({ token, accounts, expiresIn, ...user }, restored = false) => {
     const rpc = new ethers.JsonRpcProvider(window.location.origin + "/api/read");
     const instance = new ethers.Contract(contractAddress, contractArtifact.abi, rpc);
-    setSession(token);
+    if (token) setSession(token);
+    setCustomContacts(loadJsonStorage(contactKey(user.address), {}));
     setCurrentUser({ ...user, expiresIn });
     setLocalAccounts(accounts);
     setChainId(contractArtifact.chainId);
     setProvider(rpc);
     setContract(instance);
-    await refreshData(instance, rpc, user.address, contractAddress);
     setAccount(user.address);
-    showToast("success", "Đăng nhập thành công", "Xin chào " + user.displayName);
+    if (!restored) showToast("success", "Đăng nhập thành công", "Xin chào " + user.displayName);
+    await refreshData(instance, rpc, user.address, contractAddress);
   };
+
+  useEffect(() => {
+    if (!hasSession()) return;
+    let active = true;
+    api("resume").then(profile => active && finishLogin(profile, true)).catch(err => {
+      if (active) {
+        setSession(null);
+        showToast("error", "Chưa thể khôi phục phiên", err.message);
+      }
+    }).finally(() => { if (active) setRestoring(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => () => provider?.destroy(), [provider]);
 
   const disconnectWallet = useCallback(() => {
     api("logout").catch(() => {});
     setSession(null);
-    setCurrentUser(null);
-    setAccount("");
-    setChainId(null);
-    setProvider(null);
-    setContract(null);
-    setContractDeployed(false);
-    setLocalAccounts([]);
-    setExplorerTx(null);
-    setUserRoles({});
-    clearToast();
-  }, [clearToast]);
+    reset();
+  }, [reset]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -701,7 +722,7 @@ export function Web3Provider({ children }) {
         showToast(
           "success",
           `${actionTitle} thành công`,
-          successMsg ? `${successMsg} (${txNote})` : txNote
+          tx.warning || (successMsg ? `${successMsg} (${txNote})` : txNote)
         );
         return true;
       } catch (err) {
@@ -717,16 +738,9 @@ export function Web3Provider({ children }) {
   const freezeAccount = async (target, reasonCode = 1, offchainNote = "") => {
     const ok = await executeTx(
       "Đóng băng tài khoản",
-      () => write("freezeAccount", target, Number(reasonCode)),
+      () => api("write", { method: "freezeAccount", args: [target, String(reasonCode)], note: offchainNote }),
       `Đã đóng băng ví ${getAddressLabel(target) || target.slice(0, 10)} (Code #${reasonCode}).`
     );
-    if (ok && offchainNote.trim()) {
-      setOffchainFreezeNotes((prev) => {
-        const next = { ...prev, [target.toLowerCase()]: offchainNote.trim() };
-        localStorage.setItem(STORAGE_OFFCHAIN_NOTES_KEY, JSON.stringify(next));
-        return next;
-      });
-    }
     return ok;
   };
 
@@ -736,14 +750,6 @@ export function Web3Provider({ children }) {
       () => write("unfreezeAccount", target),
       `Đã mở khóa quyền giao dịch cho ví ${getAddressLabel(target) || target.slice(0, 10)}.`
     );
-    if (ok) {
-      setOffchainFreezeNotes((prev) => {
-        const next = { ...prev };
-        delete next[target.toLowerCase()];
-        localStorage.setItem(STORAGE_OFFCHAIN_NOTES_KEY, JSON.stringify(next));
-        return next;
-      });
-    }
     return ok;
   };
 
@@ -876,6 +882,8 @@ export function Web3Provider({ children }) {
   return (
     <Web3Context.Provider
       value={{
+        restoring,
+        refreshError,
         localAccounts,
         currentUser,
         account,

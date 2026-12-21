@@ -18,7 +18,15 @@ import { useWeb3 } from "../context/Web3Context";
 
 export function WalletConnect() {
   const { finishLogin, showToast } = useWeb3();
-  const { start, dialog, busy: isConnecting } = useOtp(finishLogin);
+  const { start, dialog, busy: isConnecting } = useOtp(result => {
+    if (!result.passwordChanged) return finishLogin(result);
+    setAuthTab("login");
+    setLoginUsername(email);
+    setLoginPassword("");
+    setRegPassword("");
+    setRegConfirmPassword("");
+    showToast("success", "Đã đổi mật khẩu", "Hãy đăng nhập bằng mật khẩu mới.");
+  });
   const [email, setEmail] = useState("");
 
   const [authTab, setAuthTab] = useState("login"); // "login" | "register"
@@ -46,7 +54,8 @@ export function WalletConnect() {
       showToast("error", "Mật khẩu không khớp", "Vui lòng nhập lại mật khẩu xác nhận.");
       return;
     }
-    start("register", { displayName: regDisplayName, email, username: regUsername, password: regPassword });
+    if (authTab === "reset") start("reset", { email, password: regPassword });
+    else start("register", { displayName: regDisplayName, email, username: regUsername, password: regPassword });
   };
 
   return (
@@ -159,8 +168,8 @@ export function WalletConnect() {
             </button>
           </div>
 
-          <GoogleAccountButton register={authTab === "register"} busy={isConnecting || Boolean(dialog)}
-            onCredential={credential => start("google", { credential, register: authTab === "register" })} />
+          {authTab !== "reset" && <GoogleAccountButton register={authTab === "register"} busy={isConnecting || Boolean(dialog)}
+            onCredential={credential => start("google", { credential, register: authTab === "register" })} />}
           {authTab === "login" ? (
             <form onSubmit={handleLogin} className="space-y-5">
               <div>
@@ -234,6 +243,29 @@ export function WalletConnect() {
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
+              </button>
+              <button type="button" className="text-sm text-sky-300" onClick={() => setAuthTab("reset")}>Quên mật khẩu?</button>
+            </form>
+          ) : authTab === "reset" ? (
+            <form onSubmit={handleRegister} className="space-y-4">
+              <h2 className="text-xl font-bold text-white">Đặt lại mật khẩu</h2>
+              <p className="text-sm text-slate-400">Nhập Gmail đã đăng ký bằng mật khẩu. Bạn sẽ xác nhận thay đổi bằng OTP.</p>
+              <label className="block text-sm">Gmail đã đăng ký
+                <input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-slate-950 border border-slate-700 p-3" />
+              </label>
+              <label className="block text-sm">Mật khẩu mới
+                <input required type="password" minLength={8} maxLength={128} autoComplete="new-password"
+                  value={regPassword} onChange={e => setRegPassword(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-slate-950 border border-slate-700 p-3" />
+              </label>
+              <label className="block text-sm">Nhập lại mật khẩu mới
+                <input required type="password" minLength={8} maxLength={128} autoComplete="new-password"
+                  value={regConfirmPassword} onChange={e => setRegConfirmPassword(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-slate-950 border border-slate-700 p-3" />
+              </label>
+              <button disabled={isConnecting} className="w-full bg-sky-600 rounded-xl py-3 font-semibold">
+                {isConnecting ? "Đang gửi mã…" : "Nhận mã đặt lại mật khẩu"}
               </button>
             </form>
           ) : (

@@ -3,7 +3,7 @@ import { MailCheck } from "lucide-react";
 import { api } from "../utils/api";
 import { useWeb3 } from "../context/Web3Context";
 
-export function useOtp(onSuccess) {
+export function useOtp(onSuccess, onCancel) {
   const { showToast } = useWeb3();
   const [challenge, setChallenge] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -16,7 +16,8 @@ export function useOtp(onSuccess) {
     setBusy(true);
     setError("");
     try {
-      const result = await api(action, body);
+      const isTransfer = action === "transfer" || challenge?.kind === "transfer";
+      const result = await api(action, body, isTransfer ? AbortSignal.timeout(45000) : undefined);
       if (result.id) setChallenge(result);
       else {
         await onSuccess(result);
@@ -24,7 +25,8 @@ export function useOtp(onSuccess) {
       }
     } catch (err) {
       const message = err.message || "Không kết nối được máy chủ.";
-      if (challenge) setError(message);
+      if (challenge) setError(challenge.kind === "transfer" && (err instanceof TypeError || err.name === "TimeoutError")
+        ? "Mất kết nối. Khi có mạng, bấm Tra kết quả để kiểm tra yêu cầu này." : message);
       else showToast("error", action === "google" ? "Chưa thể tiếp tục với Google" : "Không thể gửi OTP", message);
     } finally {
       submitting.current = false;
@@ -32,19 +34,34 @@ export function useOtp(onSuccess) {
     }
   }
 
+  async function lookup() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const { requests } = await api("transfer-requests", { requestId: challenge.requestId });
+      const row = requests[0];
+      if (!row) setError("Không tìm thấy yêu cầu trong ví này.");
+      else if (row.status === "waiting") setError(row.canVerify
+        ? "Máy chủ vẫn đang chờ OTP. Bạn có thể xác nhận lại yêu cầu này." : "Mã OTP không còn trong phiên này.");
+      else { setChallenge(null); await onSuccess(row); }
+    } catch { setError("Chưa tra được kết quả. Kiểm tra kết nối rồi thử lại."); }
+    finally { submitting.current = false; setBusy(false); }
+  }
+
   const dialog = challenge && (
-    <OtpDialog key={challenge.id} challenge={challenge} error={error} busy={busy}
+    <OtpDialog key={challenge.id} challenge={challenge} error={error} busy={busy} lookup={lookup}
       verify={code => start("verify", { id: challenge.id, code })}
       resend={() => start("resend", { id: challenge.id })}
       close={() => {
-        api("cancel", { id: challenge.id }).catch(() => {});
+        api("cancel", { id: challenge.id }).then(result => onCancel?.(result)).catch(() => {});
         setChallenge(null);
       }} />
   );
   return { start, dialog, busy };
 }
 
-function OtpDialog({ challenge, error, busy, verify, resend, close }) {
+function OtpDialog({ challenge, error, busy, verify, resend, close, lookup }) {
   const ref = useRef(null);
   const [code, setCode] = useState("");
   const [elapsed, setElapsed] = useState(0);
@@ -85,7 +102,8 @@ function OtpDialog({ challenge, error, busy, verify, resend, close }) {
           </button>
         </div>
         {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-        {!remaining && <p className="text-sm text-amber-300">Bấm Hủy và gửi yêu cầu mới để nhận mã khác.</p>}
+        {transferring && <button type="button" onClick={lookup} disabled={busy} className="text-sm text-sky-300">Tra kết quả yêu cầu này</button>}
+        {!remaining && <p className="text-sm text-amber-300">{transferring ? "Mã đã hết hạn. Hãy tra kết quả nếu bạn đã bấm xác nhận." : "Bấm Hủy và gửi yêu cầu mới để nhận mã khác."}</p>}
         <div className="flex gap-3">
           <button type="button" disabled={busy} onClick={close} className="rounded-xl px-4 py-3 bg-slate-800 text-sm">Hủy</button>
           <button type="submit" disabled={busy || !remaining || code.length !== 6}
