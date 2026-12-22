@@ -7,6 +7,7 @@ import nodemailer from "nodemailer";
 import { OAuth2Client } from "google-auth-library";
 import { createService, ApiError } from "./service.js";
 import { createChain } from "./chain.js";
+import * as data from "../../scripts/data.mjs";
 
 export function gmailDelivery(env) {
   const user = env.GMAIL_USER || env.ADMIN_EMAIL;
@@ -82,7 +83,15 @@ export function googleClientIdForServer(env, publicOrigin) {
 }
 
 export function installApi(server, publicOrigin) {
-  const dir = resolve("../.securetoken");
+  const dir = data.dataDir();
+  const release = data.acquireDataLock(dir);
+  try {
+    configureApi(server, publicOrigin, dir);
+    server.httpServer?.once("close", release);
+  } catch (error) { release(); throw error; }
+}
+
+function configureApi(server, publicOrigin, dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = name => resolve(dir, name);
   const config = file("config.env");

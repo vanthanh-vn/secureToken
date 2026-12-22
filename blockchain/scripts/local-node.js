@@ -6,7 +6,7 @@ const { ethers } = require("ethers");
 const artifact = require("../artifacts/contracts/SecureToken.sol/SecureToken.json");
 
 const root = path.resolve(__dirname, "../..");
-const localDataDir = path.join(root, ".securetoken");
+const { dataDir, acquireDataLock } = require("../../scripts/data.mjs");
 const frontendManifest = path.join(root, "frontend/src/contracts/SecureToken.json");
 
 function writeJson(file, data) {
@@ -16,7 +16,15 @@ function writeJson(file, data) {
   fs.renameSync(file + ".tmp", file);
 }
 
-async function startLocalNode(dir = localDataDir, port = 8545, exportFile = frontendManifest) {
+async function startLocalNode(dir = dataDir(), port = 8545, exportFile = frontendManifest) {
+  const release = acquireDataLock(dir);
+  try {
+    const node = await openNode(dir, port, exportFile);
+    return { ...node, close: async () => { try { await node.close(); } finally { release(); } } };
+  } catch (error) { release(); throw error; }
+}
+
+async function openNode(dir, port, exportFile) {
   const dbPath = path.join(dir, "chain");
   const manifestFile = path.join(dir, "deployment.json");
   const keyFile = path.join(dir, "authority.key");

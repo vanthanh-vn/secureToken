@@ -6,9 +6,10 @@ import { parseEnv } from "node:util";
 import express from "express";
 import ngrok from "@ngrok/ngrok";
 import { installApi } from "./api.js";
+import * as data from "../../scripts/data.mjs";
 
 async function start() {
-  const file = resolve("../.securetoken/config.env");
+  const file = resolve(data.dataDir(), "config.env");
   const config = { ...(existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {}), ...process.env };
   if (!config.NGROK_AUTHTOKEN?.trim()) {
     throw new Error("Điền NGROK_AUTHTOKEN trong .securetoken/config.env rồi chạy lại npm run public.");

@@ -27,6 +27,10 @@ Dự án xây dựng Smart Contract **ERC-20 Freezable + Pausable** bằng **Sol
 
 ## Chạy bản báo cáo với Gmail và blockchain cục bộ
 
+Sau khi cài thư viện trong `blockchain` và `frontend` và điền `.securetoken/config.env`, mở PowerShell tại thư mục gốc và chạy `npm start`. Lệnh này kiểm tra cổng, biên dịch hợp đồng, mở dữ liệu blockchain rồi chạy web ở `http://localhost:5173`. Ctrl+C dừng cả hai dịch vụ.
+
+Chạy `npm run doctor` ở cửa sổ thứ hai để kiểm tra SQLite, RPC, hợp đồng, khóa ký, web và cấu hình Gmail. Nếu cần kiểm tra cả kết nối và xác thực SMTP với Google, dùng `npm run doctor -- --smtp`. Bước SMTP không gửi email. Khi web và node đang tắt, các mục kiểm tra kết nối sẽ báo lỗi. Để chạy trên một bộ dữ liệu khác, đặt `$env:SECURETOKEN_DATA_DIR` thành đường dẫn tuyệt đối của thư mục đó trước khi chạy các lệnh.
+
 Ứng dụng dùng Node.js 24. Mạng cục bộ có chain ID 31337 và lưu các block trong `.securetoken/chain`. Lệnh `npm run node` triển khai hợp đồng khi tạo mạng lần đầu và mở lại cùng hợp đồng ở những lần sau. Hardhat dùng cho biên dịch và kiểm thử.
 
 **Khi chuyển từ bản cũ:** lần đầu dùng node lưu đĩa sẽ tạo mạng mới với cùng danh sách địa chỉ ví thử nghiệm. Tài khoản Gmail trong SQLite vẫn gắn với các địa chỉ đó. Số dư, vai trò và giao dịch chỉ có trên node Hardhat chạy trong RAM trước đây thuộc mạng cũ. Nếu node cũ vẫn đang chạy và bạn cần lịch sử cho báo cáo, hãy lưu lại bằng chứng giao dịch trước khi dừng.

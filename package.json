@@ -1,0 +1,10 @@
+{
+  "name": "securetoken-local",
+  "private": true,
+  "version": "1.0.0",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node scripts/local.mjs start",
+    "doctor": "node scripts/local.mjs doctor"
+  }
+}
