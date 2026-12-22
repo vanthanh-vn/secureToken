@@ -104,13 +104,23 @@ Mỗi lần yêu cầu OTP chuyển SEC được gắn với một mã yêu cầ
 
 Khi hiện **Chờ OTP**, bạn có thể nhập lại mã trong phiên đã yêu cầu nếu còn hạn. Khi hiện **Đang đối chiếu với blockchain**, hệ thống chỉ kiểm tra giao dịch đã gửi. Chỉ biên nhận thành công mới cho kết quả **Đã chuyển SEC**. Nhấn xác nhận lại cùng mã yêu cầu sẽ trả về tiến trình hoặc kết quả cũ. Quy tắc này áp dụng cho cả chuyển từ ví của mình và chuyển theo hạn mức. Giao dịch trước phiên bản này vẫn xem được trong lịch sử blockchain.
 
-### Sao lưu và phục hồi trước buổi báo cáo
+### Sao lưu và phục hồi dữ liệu
 
 Nếu quên mật khẩu tài khoản tự đăng ký, chọn **Quên mật khẩu?**, nhập Gmail và mật khẩu mới, rồi xác nhận OTP. Các phiên của tài khoản đó sẽ hết hiệu lực sau khi đổi. Tài khoản Google tiếp tục dùng nút Google. Mật khẩu admin và các tài khoản mẫu được quản lý trong `.securetoken/config.env`.
 
-1. Dừng web và node bằng Ctrl+C và đợi cả hai cửa sổ trở về dấu nhắc. Sao chép **toàn bộ thư mục `.securetoken`** vào nơi lưu trữ riêng có bảo vệ. Bản sao chứa chain, thông tin hợp đồng, khóa ký, SQLite và cấu hình Gmail. Người giữ bản sao có thể đọc các thông tin này.
-2. Trên máy đích, dùng cùng phiên bản mã nguồn và Node.js 24. Nếu máy đích đang có dữ liệu, dừng các tiến trình và giữ bản sao riêng của thư mục hiện có trước khi phục hồi. Đặt nguyên thư mục đã sao lưu bên cạnh `frontend` và `blockchain`, cài thư viện bằng `npm ci` trong từng thư mục, rồi chạy node trước khi mở web.
-3. Mở lại ví và tra một mã giao dịch đã ghi trước khi sao lưu. Đối chiếu địa chỉ ví, số dư và số block. Để chạy bài kiểm thử tự động tắt/mở node và phục hồi bản sao trên dữ liệu tạm, dùng `npm run test:persistence` trong `blockchain`.
+1. Dừng web, node và chế độ public bằng Ctrl+C, đợi các tiến trình trở về dấu nhắc. Trong thư mục gốc, chạy `npm run backup`. Lệnh tạo bản sao trong `.securetoken-backups`, in đường dẫn, ghi phiên bản ứng dụng, Git commit và SHA-256 cho từng tệp. Bạn cũng có thể chỉ định một thư mục đích mới bằng `npm run backup -- "D:\SecureToken-private\snapshot-01"`.
+2. Giữ bản sao ở nơi riêng có bảo vệ. Bản sao chứa dữ liệu blockchain, SQLite, khóa ký và cấu hình Gmail dưới dạng có thể đọc được. Nếu cấu hình bằng biến môi trường thay vì tệp, cần thiết lập lại các biến trên máy đích. Chạy `npm run backup:verify -- "D:\SecureToken-private\snapshot-01"` để kiểm tra bản sao sau khi di chuyển.
+3. Phục hồi vào thư mục **chưa tồn tại**. Ví dụ PowerShell sau dùng một bản sao và đường dẫn đích riêng:
+
+```powershell
+npm run restore -- "D:\SecureToken-private\snapshot-01" "D:\SecureToken-private\recovered"
+$env:SECURETOKEN_DATA_DIR = "D:\SecureToken-private\recovered"
+npm start
+```
+
+4. Mở lại ví, đối chiếu số dư, một mã giao dịch và ghi chú quản trị. Ở cửa sổ PowerShell thứ hai, đặt cùng `SECURETOKEN_DATA_DIR` trước khi chạy `npm run doctor`. Để quay về bộ dữ liệu mặc định, dừng hệ thống, chạy `Remove-Item Env:SECURETOKEN_DATA_DIR` trong cửa sổ đã đặt biến rồi chạy lại `npm start`. Trên máy khác, dùng Node.js 24, cùng Git commit với bản sao và cài thư viện trong cả hai thư mục.
+
+Chạy `npm run test:recovery` từ thư mục gốc để thử toàn bộ chu trình bằng dữ liệu mẫu, từ đăng ký, OTP, chuyển SEC, đóng băng, sao lưu đến đăng nhập lại sau phục hồi. Tên liên hệ lưu trong trình duyệt thuộc hồ sơ trình duyệt của người dùng.
 
 Ghi chú đóng băng mới lưu trong SQLite theo mã giao dịch và chỉ hiển thị cho quản trị viên có quyền. Tên liên hệ tùy chỉnh lưu riêng theo ví trong trình duyệt. Danh bạ và ghi chú dùng chung của bản cũ vẫn nằm trong trình duyệt cũ và cần nhập lại nếu muốn sử dụng.
 

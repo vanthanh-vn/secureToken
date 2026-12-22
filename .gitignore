@@ -4,6 +4,8 @@ blockchain/cache/
 blockchain/typechain-types/
 blockchain/.env
 .securetoken/
+.securetoken-backups/
+.securetoken-tmp-*/
 frontend/dist/
 .DS_Store
 ~$*.docx

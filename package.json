@@ -5,6 +5,10 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "start": "node scripts/local.mjs start",
-    "doctor": "node scripts/local.mjs doctor"
+    "doctor": "node scripts/local.mjs doctor",
+    "backup": "node scripts/backup.mjs backup",
+    "backup:verify": "node scripts/backup.mjs verify",
+    "restore": "node scripts/backup.mjs restore",
+    "test:recovery": "npm --prefix blockchain run compile && node --test scripts/recovery.test.mjs"
   }
 }
