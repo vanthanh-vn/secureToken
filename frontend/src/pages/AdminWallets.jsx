@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ethers } from "ethers";
 import { useWeb3 } from "../context/Web3Context";
 import { api } from "../utils/api";
+import { AdminAudit } from "../components/AdminAudit";
 import { formatTimestamp, formatToken, shortenAddress } from "../utils/format";
 
 const states = { system: "Ví hệ thống", assigned: "Đã cấp", available: "Còn cấp được", reserved: "Dành riêng" };
@@ -99,5 +100,6 @@ export function AdminWallets() {
         </> : address && !detailError && <p role="status">Đang đọc thông tin ví…</p>}
       </section>
     </div>
+    <AdminAudit key={address} wallet={address} revision={revision} />
   </div>;
 }

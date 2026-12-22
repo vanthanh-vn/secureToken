@@ -703,8 +703,8 @@ export function AdminDashboard({ onWallets }) {
           </div>
 
           {logTab === "adminLogs" && (
-            <div className="flex items-center gap-1.5 text-xs">
-              {["ALL", "FREEZE", "UNFREEZE", "MINT", "PAUSE", "UNPAUSE"].map((f) => (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {["ALL", "FREEZE", "UNFREEZE", "MINT", "PAUSE", "UNPAUSE", "GRANT_ROLE", "REVOKE_ROLE", "PROPOSE_OWNER", "CHANGE_OWNER"].map((f) => (
                 <button
                   key={f}
                   onClick={() => setActionFilter(f)}

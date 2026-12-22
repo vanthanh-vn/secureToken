@@ -5,6 +5,7 @@ import { ethers } from "ethers";
 import { formatToken } from "../src/utils/format.js";
 import { mergeHistory, matchesTransfer, inDateRange } from "../src/utils/history.js";
 import { createTransfers } from "./transfers.js";
+import { createAdminAudit } from "./admin-audit.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -93,6 +94,17 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   assert.equal(detail.freeze.hash, freeze.hash);
   assert.equal(detail.freeze.note, "Kiểm tra báo cáo");
   assert.equal(detail.freeze.admin, admin.address);
+  const logged = await call("admin-audit", { wallet: addresses[3] }, admin.token);
+  assert.equal(logged.entries[0].hash, freeze.hash);
+  assert.equal(logged.entries[0].actor, admin.address);
+  assert.equal(logged.entries[0].status, "confirmed");
+  assert.equal(logged.entries[0].method, "freezeAccount");
+  await assert.rejects(call("write", { method: "freezeAccount", args: [addresses[3], "1"] }, admin.token));
+  const rejected = (await call("admin-audit", {}, admin.token)).entries[0];
+  assert.equal(rejected.status, "failed");
+  assert.equal(rejected.hash, null);
+  assert.equal((await call("admin-audit", { wallet: addresses[2] }, admin.token)).entries.length, 0);
+  await assert.rejects(call("admin-audit", {}, user.token), /quản trị/);
   await assert.rejects(call("admin-wallet-detail", { address: addresses[3] }, user.token), /quản trị/);
   assert.equal((await call("freeze-notes", {}, admin.token))[freeze.hash], "Kiểm tra báo cáo");
   assert.deepEqual(await call("freeze-notes", {}, user.token), {});
@@ -200,6 +212,30 @@ test("token display preserves tiny and high-precision amounts", () => {
   assert.equal(formatToken(1n), "< 0.0001");
   assert.equal(formatToken(1n, 18, 18), "0.000000000000000001");
   assert.equal(formatToken(ethers.parseEther("9999999.000000000000000001"), 18, 18), "9,999,999.000000000000000001");
+});
+
+test("admin audit recovers a submitted receipt after restart without repeating the command", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const actor = { username: "tester", address: ethers.getAddress(ethers.toBeHex(1, 20)) };
+  const hash = ethers.toBeHex(9, 32);
+  let writes = 0, receipt = null;
+  const chain = {
+    write: async (_user, _method, _args, submitted) => {
+      writes++;
+      submitted(hash);
+      throw new Error("RPC offline");
+    },
+    adminReceipt: async () => receipt,
+  };
+  const audit = createAdminAudit(db, chain, Date.now);
+  await assert.rejects(audit.write(actor, "pause", []), /offline/);
+  assert.equal((await audit.list(999, null)).entries[0].status, "submitted");
+  receipt = { status: 1 };
+  const recovered = await createAdminAudit(db, chain, Date.now).list(999, null);
+  assert.equal(recovered.entries[0].hash, hash);
+  assert.equal(recovered.entries[0].status, "confirmed");
+  assert.equal(writes, 1);
 });
 
 test("history joins one matching transfer log and combines local dates, type, status and search", () => {
@@ -369,6 +405,9 @@ test("simultaneous registrations receive distinct wallets and keep the original 
     { id, code: codes.get(names[i] + "@gmail.com") }, null, "local")));
   assert.deepEqual(results.map(user => user.address).sort(), addresses.slice(5).sort());
   assert.ok(results.every(user => !user.admin));
+  await assert.rejects(service("register", { username: "another", email: "another@gmail.com", displayName: "Another",
+    password: "test-password" }, null, "local"), /hết ví/);
+  assert.equal(codes.has("another@gmail.com"), false);
 });
 
 test("HTTP gateway allows reads only and rejects cross-origin requests", async t => {

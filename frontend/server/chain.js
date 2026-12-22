@@ -13,13 +13,19 @@ export function createChain(provider, artifact, authority) {
       throw new ApiError("Chưa kết nối được hợp đồng OTP. Kiểm tra node đang chạy và dùng khóa ký cùng bộ dữ liệu .securetoken của mạng này.", 503);
     }
   }
-  async function send(user, method, args) {
-    await ensureNetwork();
-    if (token.interface.getFunction(method).inputs.length !== args.length) {
-      throw new ApiError("Sai tham số giao dịch.");
+  async function send(user, method, args, submitted) {
+    let call, gasLimit;
+    try {
+      await ensureNetwork();
+      if (token.interface.getFunction(method).inputs.length !== args.length) throw new ApiError("Sai tham số giao dịch.");
+      call = token.connect(await provider.getSigner(user.address))[method];
+      if (submitted) gasLimit = await call.estimateGas(...args);
+    } catch (error) {
+      error.beforeBroadcast = true;
+      throw error;
     }
-    const signer = await provider.getSigner(user.address);
-    const tx = await token.connect(signer)[method](...args);
+    const tx = submitted ? await call(...args, { gasLimit }) : await call(...args);
+    submitted?.(tx.hash);
     await tx.wait();
     return { hash: tx.hash };
   }
@@ -35,6 +41,8 @@ export function createChain(provider, artifact, authority) {
     return roles;
   }
   return {
+    auditScope: [artifact.chainId, token.target, authority?.address].join(":"),
+    adminReceipt: hash => provider.getTransactionReceipt(hash),
     async accounts() {
       await ensureNetwork();
       return (await provider.listAccounts()).map(signer => signer.address);

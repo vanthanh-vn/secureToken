@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { createTransfers } from "./transfers.js";
+import { adminMethods, createAdminAudit } from "./admin-audit.js";
 import { promisify } from "node:util";
 import { ethers } from "ethers";
 
@@ -24,6 +25,7 @@ function check(ok, message, status) {
 export function createService({ db, chain, env, deliver, verifyGoogle, now = Date.now }) {
   const adminEmail = normalize(env.ADMIN_EMAIL);
   const transfers = createTransfers(db, chain, now);
+  const audit = createAdminAudit(db, chain, now);
   db.exec("CREATE TABLE IF NOT EXISTS users (idx INTEGER PRIMARY KEY, username TEXT UNIQUE, displayName TEXT, email TEXT UNIQUE, salt TEXT, hash TEXT, address TEXT UNIQUE)");
   const users = () => db.prepare("SELECT * FROM users").all();
   if (!db.prepare("PRAGMA table_info(users)").all().some(column => column.name === "googleSub")) {
@@ -328,8 +330,14 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
         user: { idx, username: record.username, displayName, email, address, authSalt: record.salt } });
     }
     const { user, admin, profile, until } = session(token);
-    if (action === "admin-wallets" || action === "admin-wallet-detail") {
+    if (["admin-wallets", "admin-wallet-detail", "admin-audit"].includes(action)) {
       check(admin && await chain.hasAdminRole(user.address), "Cần phiên quản trị và quyền đang có hiệu lực.", 403);
+      if (action === "admin-audit") {
+        const before = body.before ?? Number.MAX_SAFE_INTEGER;
+        check(Number.isSafeInteger(before) && before > 0, "Vị trí trang nhật ký không hợp lệ.");
+        check(body.wallet === undefined || ethers.isAddress(body.wallet), "Địa chỉ ví không hợp lệ.");
+        return audit.list(before, body.wallet ? ethers.getAddress(body.wallet) : null);
+      }
       if (action === "admin-wallets") {
         const slots = walletSlots(await chain.accounts());
         await Promise.all(slots.map(async slot => {
@@ -383,13 +391,12 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     check(action === "write", "Yêu cầu không hợp lệ.");
     const { method, args } = body;
     const allowed = ["approve", "burn"];
-    if (admin) allowed.push("mint", "pause", "unpause", "grantRole", "revokeRole",
-      "freezeAccount", "unfreezeAccount", "transferOwnership", "acceptOwnership");
+    if (admin) allowed.push(...adminMethods);
     check(allowed.includes(method) && Array.isArray(args) && args.every(a => typeof a === "string"),
       "Cần xác thực phù hợp cho thao tác này.", 403);
     const note = method === "freezeAccount" ? body.note : undefined;
     check(note === undefined || (typeof note === "string" && note.length <= 2000), "Ghi chú tối đa 2000 ký tự.");
-    const transaction = await chain.write(user, method, args);
+    const transaction = adminMethods.includes(method) ? await audit.write(user, method, args) : await chain.write(user, method, args);
     if (note?.trim()) {
       try {
         db.prepare("INSERT INTO freeze_notes (txHash,note) VALUES (?,?)").run(transaction.hash, note.trim());

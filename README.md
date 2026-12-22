@@ -86,6 +86,12 @@ Mở [SecureToken](http://localhost:5173). Nếu đã cài thư viện và biên
 3. Dùng tài khoản admin mở **User Wallet**. Chọn người nhận, nhập số SEC và bấm **Nhận OTP chuyển SEC**. Đối chiếu ví nguồn, ví nhận và số lượng trên email trước khi xác nhận. Thao tác chuyển theo hạn mức cũng yêu cầu OTP của tài khoản đang thao tác, đồng thời hợp đồng kiểm tra hạn mức.
 4. Mỗi mã có 6 chữ số, dùng một lần trong 5 phút và tối đa 5 lần thử. Mã mới thay mã cũ khi gửi lại. Thời gian chờ gửi lại là 60 giây theo loại yêu cầu. Mỗi hộp thư nhận tối đa 12 yêu cầu mỗi giờ. Nếu gửi thư thất bại, hệ thống không cấp phiên hoặc ký lệnh chuyển.
 
+### Trang Quản trị ví
+
+Đăng nhập bằng tài khoản có quyền quản trị và xác nhận OTP, sau đó chọn **Quản trị ví**. Bảng sức chứa phân biệt ví hệ thống, ví đã cấp, ví còn cấp được và ví dành riêng. Khi còn tối đa hai ví, trang hiển thị cảnh báo. Ví có quyền quản trị hoặc đang chờ nhận Owner được giữ lại khi cấp ví mới.
+
+Tìm theo tên, tên đăng nhập hoặc địa chỉ, chọn ví để xem số dư, vai trò, hoạt động và thông tin đóng băng. Nút trên giao dịch mở biên nhận blockchain. Phần **Nhật ký thao tác quản trị** lưu thời điểm, tài khoản, ví liên quan, kết quả và mã giao dịch nếu có của các lệnh gửi qua ứng dụng kể từ phiên bản có nhật ký. Nhật ký được sao lưu cùng SQLite. Các sự kiện cũ và thao tác gửi trực tiếp lên hợp đồng vẫn có thể tra qua lịch sử on-chain trong Dashboard.
+
 ### Tra cứu khi mất kết nối trong lúc chuyển SEC
 
 Từ **User Wallet → Xem và lọc lịch sử ví** hoặc tab **Lịch sử giao dịch**, bạn có thể kết hợp khoảng ngày, loại, trạng thái và tìm theo ví, tên, mã yêu cầu hoặc mã giao dịch. Bộ lọc ngày bao gồm cả hai ngày theo giờ địa phương. Với một yêu cầu chuyển, bảng dùng thời điểm tạo yêu cầu; với sự kiện chỉ có trên blockchain, bảng dùng thời điểm ghi block. Chọn một dòng để xem số lượng đầy đủ, địa chỉ, trạng thái và biên nhận khi có. Yêu cầu OTP thuộc về ví đã tạo, kể cả khi admin xem các sự kiện đã công khai trên toàn mạng.

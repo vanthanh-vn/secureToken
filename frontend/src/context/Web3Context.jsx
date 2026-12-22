@@ -397,6 +397,7 @@ function WalletSession({ children, reset }) {
           pausedEvents,
           unpausedEvents,
           roleGrantedEvents,
+          roleRevokedEvents, ownershipStarted, ownershipChanged,
         ] = await Promise.all([
           activeContract.queryFilter(activeContract.filters.Transfer(), 0, "latest"),
           activeContract.queryFilter(activeContract.filters.AccountFrozen(), 0, "latest"),
@@ -407,6 +408,9 @@ function WalletSession({ children, reset }) {
           activeContract.filters.RoleGranted
             ? activeContract.queryFilter(activeContract.filters.RoleGranted(), 0, "latest")
             : Promise.resolve([]),
+          activeContract.queryFilter(activeContract.filters.RoleRevoked()),
+          activeContract.queryFilter(activeContract.filters.OwnershipTransferStarted()),
+          activeContract.queryFilter(activeContract.filters.OwnershipTransferred()),
         ]);
 
         // Reconstruct currently frozen accounts from AccountFrozen events (Section 2.3)
@@ -478,7 +482,8 @@ function WalletSession({ children, reset }) {
 
         // Resolve block timestamps in batch
         const blockNumbers = new Set();
-        [...transferEvents, ...pausedEvents, ...unpausedEvents].forEach((ev) =>
+        [...transferEvents, ...pausedEvents, ...unpausedEvents, ...roleGrantedEvents, ...roleRevokedEvents,
+          ...ownershipStarted, ...ownershipChanged].forEach((ev) =>
           blockNumbers.add(ev.blockNumber)
         );
 
@@ -615,7 +620,22 @@ function WalletSession({ children, reset }) {
           timestamp: blockTimestamps[ev.blockNumber] || 0,
         }));
 
+        const names = new Map([[ethers.ZeroHash, "DEFAULT_ADMIN_ROLE"], [minterRoleHash, "MINTER_ROLE"],
+          [freezerRoleHash, "FREEZER_ROLE"], [pauserRoleHash, "PAUSER_ROLE"]]);
+        const permissions = [...roleGrantedEvents, ...roleRevokedEvents].map(ev => ({
+          id: `${ev.transactionHash}-${ev.index}`, txHash: ev.transactionHash, blockNumber: ev.blockNumber,
+          action: ev.fragment.name === "RoleGranted" ? "GRANT_ROLE" : "REVOKE_ROLE", admin: ev.args.sender,
+          target: ev.args.account, detail: names.get(ev.args.role) || ev.args.role, timestamp: blockTimestamps[ev.blockNumber],
+        }));
+        const ownership = await Promise.all([...ownershipStarted, ...ownershipChanged].map(async ev => ({
+          id: `${ev.transactionHash}-${ev.index}`, txHash: ev.transactionHash, blockNumber: ev.blockNumber,
+          action: ev.fragment.name === "OwnershipTransferStarted" ? "PROPOSE_OWNER" : "CHANGE_OWNER",
+          admin: (await activeProvider.getTransaction(ev.transactionHash))?.from,
+          target: ev.args.newOwner, detail: `Owner: ${ev.args.previousOwner} → ${ev.args.newOwner}`,
+          timestamp: blockTimestamps[ev.blockNumber],
+        })));
         const allAdminLogs = [
+          ...permissions, ...ownership,
           ...freezeItems.map((i) => ({
             ...i,
             target: i.account,
