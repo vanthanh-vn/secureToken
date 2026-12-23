@@ -33,6 +33,12 @@ export function mergeHistory(events, requests) {
 
 export const historyTime = tx => tx.createdAt ?? (tx.timestamp || 0) * 1000;
 
+export function indexTransferActors(transactions, contractAddress, actors) {
+  for (const tx of transactions) {
+    if (tx.to?.toLowerCase() === contractAddress.toLowerCase()) actors.set(tx.hash, tx.from);
+  }
+}
+
 export function inDateRange(time, start, end) {
   if (!start && !end) return true;
   if (!time) return false;

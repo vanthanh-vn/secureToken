@@ -11,6 +11,7 @@ import { ethers } from "ethers";
 import contractArtifact from "../contracts/SecureToken.json";
 import { api, hasSession, setSession } from "../utils/api";
 import { parseWeb3Error } from "../utils/format";
+import { indexTransferActors } from "../utils/history";
 
 const Web3Context = createContext(null);
 
@@ -237,8 +238,8 @@ function WalletSession({ children, reset }) {
         const block = receipt && !txData.timestamp
           ? await provider.getBlock(receipt.blockNumber).catch(() => null) : null;
         setExplorerTx(current => current?.txHash !== txData.txHash ? current : ({
-          ...txData,
-          timestamp: txData.timestamp || block?.timestamp,
+          ...current,
+          timestamp: current.timestamp || block?.timestamp,
           loadingReceipt: false,
           receipt: receipt
             ? {
@@ -252,7 +253,7 @@ function WalletSession({ children, reset }) {
         }));
       } catch {
         setExplorerTx(current => current?.txHash !== txData.txHash ? current :
-          { ...txData, loadingReceipt: false, receipt: null });
+          { ...current, loadingReceipt: false, receipt: null });
       }
     },
     [provider]
@@ -488,10 +489,14 @@ function WalletSession({ children, reset }) {
         );
 
         const blockTimestamps = {};
+        const transferBlocks = new Set(transferEvents.filter(ev =>
+          ev.args.from !== ethers.ZeroAddress && ev.args.to !== ethers.ZeroAddress).map(ev => ev.blockNumber));
+        const actors = new Map();
         await Promise.all(
           Array.from(blockNumbers).map(async (bn) => {
-            const blk = await activeProvider.getBlock(bn);
+            const blk = await activeProvider.getBlock(bn, transferBlocks.has(bn));
             blockTimestamps[bn] = blk ? blk.timestamp : 0;
+            if (blk && transferBlocks.has(bn)) indexTransferActors(blk.prefetchedTransactions, targetAddress, actors);
           })
         );
 
@@ -518,6 +523,7 @@ function WalletSession({ children, reset }) {
               to,
               value,
               type: txType,
+              actor: txType === "Transfer" ? actors.get(ev.transactionHash) : undefined,
             };
           })
           .reverse();

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { transferStatus } from "../utils/history";
+import { requestTransaction, transferStatus } from "../utils/history";
+import { api } from "../utils/api";
 import {
   X,
   ExternalLink,
@@ -14,7 +15,7 @@ import { useWeb3 } from "../context/Web3Context";
 import { formatToken, formatTimestamp } from "../utils/format";
 
 export function TxExplorerModal() {
-  const { explorerTx, closeTxExplorer, chainId, tokenInfo, getAddressLabel } =
+  const { explorerTx, openTxExplorer, closeTxExplorer, chainId, tokenInfo, getAddressLabel } =
     useWeb3();
   const [copied, setCopied] = useState(false);
   const modal = useRef(null);
@@ -26,6 +27,34 @@ export function TxExplorerModal() {
       return () => dialog.close();
     }
   }, [opened]);
+
+  const requestId = explorerTx?.requestId, status = explorerTx?.status, hash = explorerTx?.txHash;
+  const [refreshError, setRefreshError] = useState("");
+  useEffect(() => {
+    setRefreshError("");
+    if (!requestId || !["waiting", "preparing", "submitted"].includes(status)) return;
+    const controller = new AbortController();
+    let timer;
+    async function refresh() {
+      try {
+        const { requests } = await api("transfer-requests", { requestId }, controller.signal);
+        if (controller.signal.aborted) return;
+        const row = requests[0];
+        if (!row) throw new Error();
+        setRefreshError("");
+        if (row.status !== status || row.hash !== hash) {
+          openTxExplorer(requestTransaction(row));
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+        setRefreshError("Chưa cập nhật được kết quả. Hệ thống sẽ tự thử lại.");
+      }
+      timer = setTimeout(refresh, 5000);
+    }
+    refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [requestId, status, hash, openTxExplorer]);
 
   if (!explorerTx) return null;
 
@@ -89,9 +118,10 @@ export function TxExplorerModal() {
             <span className="text-slate-400">Mã yêu cầu</span>
             <p className="break-all font-mono">{explorerTx.requestId}</p>
             <p className="text-slate-300">Tạo lúc {new Date(explorerTx.createdAt).toLocaleString("vi-VN")}</p>
-            {explorerTx.actor && explorerTx.actor.toLowerCase() !== explorerTx.from.toLowerCase() &&
-              <p className="break-all">Ví chuyển theo hạn mức · {explorerTx.actor}</p>}
+            {refreshError && <p role="status" className="text-amber-300">{refreshError}</p>}
           </div>}
+          {explorerTx.actor && explorerTx.actor.toLowerCase() !== explorerTx.from?.toLowerCase() &&
+            <p className="break-all">Ví chuyển theo hạn mức · {explorerTx.actor}</p>}
           {explorerTx.txHash && <div>
             <span className="text-slate-400 block mb-1">Transaction Hash</span>
             <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
