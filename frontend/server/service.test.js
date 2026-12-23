@@ -50,8 +50,12 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   let time = Date.now();
   const advance = () => { time += 61000; };
   const env = { ADMIN_EMAIL: ADMIN, ADMIN_PASSWORD: "only-for-this-test" };
+  let failMail = false;
   const handle = createService({ db, chain, env, now: () => time,
-    deliver: (to, title, details, code) => mail.push({ to, title, details, code }) });
+    deliver: (to, title, details, code) => {
+      if (failMail) throw new Error("SMTP unavailable");
+      mail.push({ to, title, details, code });
+    } });
   const call = (action, data, key) => handle(action, data, key, "local");
   const verify = (challenge, key, code = mail.at(-1).code) => call("verify", { id: challenge.id, code }, key);
   t.after(() => { provider.destroy(); db.close(); });
@@ -164,6 +168,11 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
 
   advance();
   const aborted = await call("transfer", order, admin.token);
+  advance();
+  failMail = true;
+  await assert.rejects(call("transfer", { ...order, amount: "2" }, admin.token), /Không gửi được OTP/);
+  failMail = false;
+  assert.equal((await call("transfer-resume", { requestId: aborted.requestId }, admin.token)).id, aborted.id);
   await call("cancel", { id: aborted.id }, admin.token);
   assert.equal((await call("transfer-requests", { requestId: aborted.requestId }, admin.token)).requests[0].status, "cancelled");
   await assert.rejects(verify(aborted, admin.token), /hết hạn/);
@@ -193,9 +202,11 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   await assert.rejects(call("write", mint, elevated.token), /Phiên/);
   advance();
   const oldLogin = await login();
+  const beforeReset = await call("transfer", { to: admin.address, amount: "1" }, user.token);
   const reset = await call("reset", { email: form.email, password: "new-test-password" });
   assert.equal(mail.at(-1).to, "newuser@gmail.com");
   assert.deepEqual(await verify(reset), { passwordChanged: true });
+  assert.equal(db.prepare("SELECT status FROM transfer_requests WHERE requestId=?").get(beforeReset.requestId).status, "cancelled");
   await assert.rejects(verify(oldLogin), /hết hạn/);
   await assert.rejects(call("resume", {}, user.token), /Phiên/);
   await assert.rejects(login(), /Sai/);

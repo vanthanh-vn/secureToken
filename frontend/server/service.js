@@ -93,6 +93,7 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
 
   async function issue(request, previousId) {
     const { kind, user, order } = request;
+    if (order) session(request.token);
     checkPasswordVersion(user);
     const email = kind === "admin" ? adminEmail : user.email;
     if (kind === "admin") check(gmail(email), "Kiểm tra ADMIN_EMAIL trong .securetoken/config.env.", 503);
@@ -118,9 +119,13 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       });
     }
     if (order && previousId) transfers.renew(request.requestId, id, expires);
+    const displaced = [];
     for (const [key, item] of pending) if (item.slot === slot) {
+      if (order && key !== previousId) {
+        displaced.push(key);
+        continue;
+      }
       pending.delete(key);
-      if (order && key !== previousId) transfers.end(key, "cancelled");
     }
     const challenge = { id, kind, title, details, requestId: request.requestId, destination: email.slice(0, 2) + "***@gmail.com" };
     pending.set(id, { request, slot, digest: mac(id, code), expires, attempts: 5, challenge });
@@ -137,6 +142,11 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       }
       if (err instanceof ApiError) throw err;
       throw new ApiError("Không gửi được OTP. Kiểm tra Gmail và mật khẩu ứng dụng trên máy chủ.", 503);
+    }
+    if (pending.has(id)) {
+      for (const key of displaced) {
+        if (pending.delete(key)) transfers.end(key, "cancelled");
+      }
     }
     return { ...challenge,
       expiresIn: Math.ceil((expires - now()) / 1000), resendIn: 60 };
@@ -196,7 +206,10 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     if (kind === "reset") {
       db.prepare("UPDATE users SET salt=?, hash=? WHERE idx=?").run(item.request.salt, item.request.hash, user.idx);
       for (const [key, entry] of sessions) if (entry.user.idx === user.idx) sessions.delete(key);
-      for (const [key, entry] of pending) if (entry.request.user.idx === user.idx) pending.delete(key);
+      for (const [key, entry] of pending) if (entry.request.user.idx === user.idx) {
+        pending.delete(key);
+        if (entry.request.order) transfers.end(key, "cancelled");
+      }
       return { passwordChanged: true };
     }
     if (kind === "transfer") return transfers.submit(item.request.requestId, user, order);
@@ -220,7 +233,13 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
   }
 
   return async function handle(action, body, token, ip) {
-    for (const [id, item] of pending) if (item.expires <= now()) pending.delete(id);
+    for (const [id, item] of pending) {
+      if (item.expires <= now()) pending.delete(id);
+      else if (item.request.token && !(sessions.get(item.request.token)?.until > now())) {
+        pending.delete(id);
+        transfers.end(id, "cancelled");
+      }
+    }
     for (const map of [sessions, limits]) {
       for (const [id, item] of map) if (item.until <= now()) map.delete(id);
     }
