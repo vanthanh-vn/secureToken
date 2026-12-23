@@ -6,7 +6,7 @@ const { ethers } = require("ethers");
 const artifact = require("../artifacts/contracts/SecureToken.sol/SecureToken.json");
 
 const root = path.resolve(__dirname, "../..");
-const { dataDir, acquireDataLock } = require("../../scripts/data.mjs");
+const { dataDir, acquireDataLock, checkChainFiles } = require("../../scripts/data.mjs");
 const frontendManifest = path.join(root, "frontend/src/contracts/SecureToken.json");
 
 function writeJson(file, data) {
@@ -32,6 +32,7 @@ async function openNode(dir, port, exportFile) {
   if (saved && (!fs.existsSync(dbPath) || !fs.existsSync(keyFile))) {
     throw new Error("Thiếu dữ liệu mạng hoặc authority.key. Hãy khôi phục toàn bộ bản sao .securetoken.");
   }
+  if (saved) checkChainFiles(dir);
   fs.mkdirSync(dir, { recursive: true });
   const server = ganache.server({
     chain: { chainId: 31337, networkId: 31337, hardfork: "shanghai" },

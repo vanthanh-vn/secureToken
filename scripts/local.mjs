@@ -65,7 +65,10 @@ async function doctor() {
   await check("SQLite", async () => {
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(path.join(dir, "accounts.sqlite"), { readOnly: true });
-    try { if (db.prepare("PRAGMA quick_check").get().quick_check !== "ok") throw new Error(); }
+    try {
+      const tables = db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('users','transfer_requests')").get();
+      if (tables.n !== 2 || db.prepare("PRAGMA quick_check").get().quick_check !== "ok") throw new Error();
+    }
     finally { db.close(); }
   }, "Kiểm tra accounts.sqlite trong thư mục dữ liệu. Máy mới cần chạy npm start lần đầu.");
   await check("RPC cục bộ", async () => { if (Number(await rpcCall("eth_chainId", [])) !== 31337) throw new Error(); }, "Khởi chạy npm start và kiểm tra cổng 8545.");
@@ -81,8 +84,12 @@ async function doctor() {
       iface.decodeFunctionResult("otpAuthority", output)[0] !== authority.address) throw new Error();
   }, "Kiểm tra node và khôi phục deployment.json, chain, authority.key từ cùng bản sao.");
   await check("Web và API cục bộ", async () => {
-    const result = await jsonPost(web + "/api/google-config", {});
-    if (typeof result.clientId !== "string") throw new Error();
+    const [config, block] = await Promise.all([
+      jsonPost(web + "/api/google-config", {}),
+      jsonPost(web + "/api/read", { jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["0x0", false] }),
+    ]);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, "deployment.json"), "utf8"));
+    if (typeof config.clientId !== "string" || !saved.genesis || block.result?.hash !== saved.genesis) throw new Error();
   }, "Kiểm tra cổng 5173 và cửa sổ npm start.");
   if (process.argv.includes("--smtp")) {
     await check("Đăng nhập SMTP Gmail", async () => {

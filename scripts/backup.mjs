@@ -4,10 +4,11 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { root, dataDir, lockName, acquireDataLock } from "./data.mjs";
+import { root, dataDir, lockName, acquireDataLock, privateLocation, canonical, containsPath, checkChainFiles } from "./data.mjs";
 
 function checkData(dir) {
-  for (const name of ["chain/CURRENT", "accounts.sqlite", "authority.key", "deployment.json"]) {
+  checkChainFiles(dir);
+  for (const name of ["accounts.sqlite", "authority.key", "deployment.json"]) {
     if (!fs.statSync(path.join(dir, name), {throwIfNoEntry:false})?.isFile()) throw new Error("Thiếu dữ liệu bắt buộc: " + name);
   }
   const db = new DatabaseSync(path.join(dir, "accounts.sqlite"), { readOnly: true });
@@ -55,18 +56,9 @@ function compare(expected, actual) {
   }
 }
 
-// Resolve existing parents as well, so a junction cannot hide a destination inside the source.
-function canonical(file) {
-  const abs = path.resolve(file);
-  if (fs.existsSync(abs)) return fs.realpathSync.native(abs);
-  if (path.dirname(abs) === abs) throw new Error("Không truy cập được ổ đĩa đích.");
-  return path.join(canonical(path.dirname(abs)), path.basename(abs));
-}
-
 async function publishNew(source, destination, build) {
-  const dest = canonical(destination);
-  const relative = path.relative(canonical(source), dest);
-  if (!relative || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))) {
+  const dest = privateLocation(destination);
+  if (containsPath(canonical(source), dest)) {
     throw new Error("Chọn thư mục đích nằm ngoài thư mục nguồn.");
   }
   if (fs.existsSync(dest)) throw new Error("Thư mục đích đã tồn tại. Hãy chọn thư mục mới.");

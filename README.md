@@ -122,6 +122,8 @@ npm start
 
 Chạy `npm run test:recovery` từ thư mục gốc để thử toàn bộ chu trình bằng dữ liệu mẫu, từ đăng ký, OTP, chuyển SEC, đóng băng, sao lưu đến đăng nhập lại sau phục hồi. Tên liên hệ lưu trong trình duyệt thuộc hồ sơ trình duyệt của người dùng.
 
+Chọn vị trí dữ liệu và bản sao nằm ngoài thư mục `frontend`. Khi chỉ mục blockchain của mạng đã triển khai bị thiếu, lệnh chạy node và lệnh sao lưu sẽ dừng để bạn phục hồi từ bản sao còn nguyên vẹn. Lệnh `npm run doctor` kiểm tra cả các bảng tài khoản, yêu cầu chuyển SEC và khối đầu tiên của mạng qua API mà giao diện sử dụng.
+
 Ghi chú đóng băng mới lưu trong SQLite theo mã giao dịch và chỉ hiển thị cho quản trị viên có quyền. Tên liên hệ tùy chỉnh lưu riêng theo ví trong trình duyệt. Danh bạ và ghi chú dùng chung của bản cũ vẫn nằm trong trình duyệt cũ và cần nhập lại nếu muốn sử dụng.
 
 ### Phạm vi bảo vệ

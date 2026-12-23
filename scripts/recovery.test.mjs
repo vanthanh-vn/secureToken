@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { parseEnv } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { makeBackup, restoreBackup, verifyBackup } from "./backup.mjs";
-import { acquireDataLock } from "./data.mjs";
+import { acquireDataLock, root, privateLocation } from "./data.mjs";
 import local from "../blockchain/scripts/local-node.js";
 import { createChain } from "../frontend/server/chain.js";
 import { createService } from "../frontend/server/service.js";
@@ -53,8 +53,12 @@ test("cold restore retains account login, transfer receipt, balance, freeze note
   const releaseWeb = acquireDataLock(source);
   try { await assert.rejects(makeBackup(source, backup), /đang được sử dụng/); } finally { releaseWeb(); }
   await assert.rejects(makeBackup(source, path.join(source, "nested")), /ngoài thư mục nguồn/);
+  const publicPath = path.join(root, "frontend", "public", "backup-test");
+  assert.throws(() => privateLocation(publicPath), /ngoài thư mục web/);
+  await assert.rejects(makeBackup(source, publicPath), /ngoài thư mục web/);
   await makeBackup(source, backup);
   assert.equal((await verifyBackup(backup)).format, 1);
+  await assert.rejects(restoreBackup(backup, path.join(root, "frontend", "dist", "recovered-test")), /ngoài thư mục web/);
   await restoreBackup(backup, restored);
   await assert.rejects(restoreBackup(backup, restored), /đã tồn tại/);
   await start(restored);
@@ -73,5 +77,12 @@ test("cold restore retains account login, transfer receipt, balance, freeze note
   fs.appendFileSync(path.join(backup, "data/config.env"), "# altered");
   const bad = path.join(work, "bad");
   await assert.rejects(restoreBackup(backup, bad), /SHA-256/);
+  assert.equal(fs.existsSync(bad), false);
+  // A deployed chain with an empty index must not be reopened as a fresh chain.
+  const current = path.join(source, "chain", "CURRENT");
+  fs.writeFileSync(current, "MANIFEST-99999999\n");
+  await assert.rejects(local.startLocalNode(source, 0, path.join(work, "contract.json")), /Thiếu chỉ mục/);
+  await assert.rejects(makeBackup(source, bad), /Thiếu chỉ mục/);
+  assert.equal(fs.readFileSync(current, "utf8"), "MANIFEST-99999999\n");
   assert.equal(fs.existsSync(bad), false);
 });
