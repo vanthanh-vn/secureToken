@@ -344,6 +344,7 @@ function WalletSession({ children, reset }) {
             hasMinter,
             hasFreezer,
             hasPauser,
+            hasRoleAdmin,
           ] = await Promise.all([
             activeContract.balanceOf(activeAccount),
             activeProvider.getBalance(activeAccount),
@@ -360,6 +361,7 @@ function WalletSession({ children, reset }) {
             pauserRoleHash
               ? activeContract.hasRole(pauserRoleHash, activeAccount).catch(() => false)
               : false,
+            activeContract.hasRole(ethers.ZeroHash, activeAccount),
           ]);
 
           const isOwnerNow =
@@ -371,11 +373,12 @@ function WalletSession({ children, reset }) {
 
           setUserRoles({
             isOwner: isOwnerNow,
+            isRoleAdmin: Boolean(hasRoleAdmin),
             isMinter: isOwnerNow || Boolean(hasMinter),
             isFreezer: isOwnerNow || Boolean(hasFreezer),
             isPauser: isOwnerNow || Boolean(hasPauser),
             hasAnyAdminRole:
-              isOwnerNow || Boolean(hasMinter) || Boolean(hasFreezer) || Boolean(hasPauser),
+              isOwnerNow || hasRoleAdmin || Boolean(hasMinter) || Boolean(hasFreezer) || Boolean(hasPauser),
             isPendingOwner: isPendingNow,
           });
 

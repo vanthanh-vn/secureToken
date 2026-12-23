@@ -72,7 +72,7 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     const insert = db.prepare(`INSERT INTO users (idx,username,displayName,email,salt,hash,address,googleSub)
       VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`);
     for (const { idx, address, state } of walletSlots(addresses)) {
-      if (state !== "available" || await chain.privileged(address)) continue;
+      if (state !== "available" || await chain.reservedForRegistration(address)) continue;
       checkIdentityAvailable(user);
       const result = insert.run(idx, user.username, user.displayName, user.email,
         user.salt ?? null, user.hash ?? null, address, user.googleSub ?? null);
@@ -86,7 +86,7 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     checkIdentityAvailable(user);
     const addresses = await chain.accounts();
     for (const { address, state } of walletSlots(addresses)) {
-      if (state === "available" && !await chain.privileged(address)) return issue({ kind: "register", user });
+      if (state === "available" && !await chain.reservedForRegistration(address)) return issue({ kind: "register", user });
     }
     throw new ApiError("Đã hết ví thử nghiệm khả dụng. Vui lòng liên hệ quản trị viên.");
   }
@@ -360,7 +360,7 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
       if (action === "admin-wallets") {
         const slots = walletSlots(await chain.accounts());
         await Promise.all(slots.map(async slot => {
-          if (slot.state === "available" && await chain.privileged(slot.address)) slot.state = "reserved";
+          if (slot.state === "available" && await chain.reservedForRegistration(slot.address)) slot.state = "reserved";
         }));
         return { slots };
       }
@@ -388,7 +388,7 @@ export function createService({ db, chain, env, deliver, verifyGoogle, now = Dat
     }
     if (action === "resume") return { ...profile, expiresIn: Math.ceil((until - now()) / 1000) };
     if (action === "freeze-notes") {
-      if (!admin || !await chain.privileged(user.address)) return {};
+      if (!admin || !await chain.hasAdminRole(user.address)) return {};
       return Object.fromEntries(db.prepare("SELECT txHash,note FROM freeze_notes").all().map(row => [row.txHash, row.note]));
     }
     if (action === "transfer") {

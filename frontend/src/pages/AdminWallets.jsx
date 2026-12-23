@@ -41,7 +41,7 @@ export function AdminWallets() {
   const selected = slots?.find(s => s.address === address);
   const counts = Object.fromEntries(Object.keys(states).map(key => [key, slots?.filter(s => s.state === key).length]));
   const activity = address ? [...transfers, ...adminLogs].filter(row =>
-    [row.from, row.to, row.account, row.admin, row.target].some(a => a?.toLowerCase() === address.toLowerCase()))
+    [row.from, row.to, row.actor, row.account, row.admin, row.target].some(a => a?.toLowerCase() === address.toLowerCase()))
     .sort((a,b) => b.blockNumber - a.blockNumber) : [];
 
   return <div className="space-y-5">

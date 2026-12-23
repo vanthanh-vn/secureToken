@@ -220,6 +220,12 @@ test("Gmail, admin 2FA and signed transfers on a temporary chain", async (t) => 
   const updated = await call("login", { username: form.email, password: "new-test-password" });
   assert.equal(updated.kind, "login");
   assert.equal((await verify(updated)).kind, "admin");
+  const nextSignup = await call("register", { ...form, email: "nextwallet@gmail.com", username: "nextwallet" });
+  await call("write", { method: "freezeAccount", args: [addresses[5], "1"] }, admin.token);
+  assert.equal((await call("admin-wallets", {}, admin.token)).slots[5].state, "reserved");
+  assert.equal((await verify(nextSignup)).address, addresses[6]);
+  await call("write", { method: "unfreezeAccount", args: [addresses[5]] }, admin.token);
+  assert.equal((await call("admin-wallets", {}, admin.token)).slots[5].state, "available");
   time += 1800001;
   await assert.rejects(call("transfer", order, admin.token), /Phiên/);
 });
@@ -370,7 +376,7 @@ test("Google signup verifies Gmail by OTP and returns the same wallet on later l
   const addresses = Array.from({length: 6}, (_, index) => ethers.getAddress(ethers.toBeHex(index + 1, 20)));
   let code;
   const service = createService({ db, env: { GOOGLE_CLIENT_ID: "test-client", ADMIN_EMAIL: ADMIN },
-    chain: { accounts: async () => addresses, privileged: async () => false },
+    chain: { accounts: async () => addresses, privileged: async () => false, reservedForRegistration: async () => false },
     verifyGoogle: async credential => {
       assert.equal(credential, "test-credential");
       return profile;
@@ -405,7 +411,7 @@ test("simultaneous registrations receive distinct wallets and keep the original 
   let time = Date.now();
   let failMail = false;
   const service = createService({ db, env: {}, now: () => time,
-    chain: { accounts: async () => addresses, privileged: async address => address === addresses[4] },
+    chain: { accounts: async () => addresses, reservedForRegistration: async address => address === addresses[4] },
     deliver: async (email, title, details, code) => {
       if (failMail) throw Error("SMTP unavailable");
       codes.set(email, code);

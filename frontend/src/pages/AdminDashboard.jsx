@@ -514,10 +514,10 @@ export function AdminDashboard({ onWallets }) {
       </div>
 
       {/* Multi-Admin RBAC & Ownable2Step Panel (Mục 1.1 & 2.1) */}
-      {userRoles.isOwner && (
+      {(userRoles.isOwner || userRoles.isRoleAdmin) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Role-Based Multi-Admin */}
-          <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+          {userRoles.isRoleAdmin && <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
             <div className="flex items-center gap-2.5">
               <KeyRound className="w-5 h-5 text-indigo-400" />
               <div>
@@ -563,7 +563,7 @@ export function AdminDashboard({ onWallets }) {
                   Danh sách Admin phụ đang hoạt động ({subAdmins.length})
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Chỉ Admin chính (Owner) mới có quyền hủy
+                  Quyền quản lý vai trò · DEFAULT_ADMIN_ROLE
                 </span>
               </div>
 
@@ -619,10 +619,10 @@ export function AdminDashboard({ onWallets }) {
                 </div>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Ownable2Step Safe Ownership Transfer */}
-          <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between space-y-4">
+          {userRoles.isOwner && <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between space-y-4">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
                 <Crown className="w-5 h-5 text-amber-400" />
@@ -670,7 +670,7 @@ export function AdminDashboard({ onWallets }) {
                 Đề xuất chuyển quyền Owner (Bước 1/2)
               </button>
             </form>
-          </div>
+          </div>}
         </div>
       )}
 

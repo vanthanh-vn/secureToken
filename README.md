@@ -92,7 +92,7 @@ Mở [SecureToken](http://localhost:5173). Nếu đã cài thư viện và biên
 
 ### Trang Quản trị ví
 
-Đăng nhập bằng tài khoản có quyền quản trị và xác nhận OTP, sau đó chọn **Quản trị ví**. Bảng sức chứa phân biệt ví hệ thống, ví đã cấp, ví còn cấp được và ví dành riêng. Khi còn tối đa hai ví, trang hiển thị cảnh báo. Ví có quyền quản trị hoặc đang chờ nhận Owner được giữ lại khi cấp ví mới.
+Đăng nhập bằng tài khoản có quyền quản trị và xác nhận OTP, sau đó chọn **Quản trị ví**. Bảng sức chứa phân biệt ví hệ thống, ví đã cấp, ví còn cấp được và ví dành riêng. Khi còn tối đa hai ví, trang hiển thị cảnh báo. Ví chưa cấp đang bị đóng băng, có quyền quản trị hoặc đang chờ nhận Owner được xếp vào nhóm dành riêng. Hệ thống kiểm tra lại điều kiện cấp ví khi người dùng xác nhận OTP.
 
 Tìm theo tên, tên đăng nhập hoặc địa chỉ, chọn ví để xem số dư, vai trò, hoạt động và thông tin đóng băng. Nút trên giao dịch mở biên nhận blockchain. Phần **Nhật ký thao tác quản trị** lưu thời điểm, tài khoản, ví liên quan, kết quả và mã giao dịch nếu có của các lệnh gửi qua ứng dụng kể từ phiên bản có nhật ký. Nhật ký được sao lưu cùng SQLite. Các sự kiện cũ và thao tác gửi trực tiếp lên hợp đồng vẫn có thể tra qua lịch sử on-chain trong Dashboard.
 

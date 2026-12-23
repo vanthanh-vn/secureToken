@@ -50,6 +50,10 @@ export function createChain(provider, artifact, authority) {
     async privileged(address) {
       return (await walletRoles(address)).length > 0;
     },
+    async reservedForRegistration(address) {
+      const [roles, frozen] = await Promise.all([walletRoles(address), token.isFrozen(address)]);
+      return frozen || roles.length > 0;
+    },
     async hasAdminRole(address) {
       return (await walletRoles(address)).some(role => role !== "Pending Owner");
     },
